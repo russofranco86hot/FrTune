@@ -49,6 +49,7 @@ import com.frtune.toolkit.priv.AccesoScreen
 import com.frtune.toolkit.priv.AdbConsoleScreen
 import com.frtune.toolkit.web.DevToolsScreen
 import com.frtune.toolkit.term.LocalTerminalScreen
+import com.frtune.toolkit.proot.ProotScreen
 import com.frtune.toolkit.apk.ApkScreen
 import com.frtune.toolkit.pentest.PentestScreen
 import com.frtune.toolkit.apk.FridaPatchScreen
@@ -81,7 +82,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) = try { super.startActivityForResult(intent, requestCode, options) } catch (e: android.content.ActivityNotFoundException) { toast("Este teléfono no tiene un selector para esta acción") }
 
-    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest", "frida", "pair", "adbwifi", "localsh") }
+    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest", "frida", "pair", "adbwifi", "localsh", "proot") }
 }
 
 @Composable
@@ -106,6 +107,7 @@ fun Root(target: String? = null, onHandled: () -> Unit = {}) {
             composable("pair") { AdbPairScreen() }
             composable("adbwifi") { AdbWirelessScreen() }
             composable("localsh") { LocalTerminalScreen() }
+            composable("proot") { ProotScreen() }
             composable("monitor") { MonitorScreen() }
             composable("device") { DeviceScreen() }
             composable("process") { ProcessScreen() }
@@ -142,6 +144,7 @@ private val SYSTEM = listOf(
     Entry("Registro", "", Icons.AutoMirrored.Filled.Article, "log"), Entry("Dispositivo", "", Icons.Default.PhoneAndroid, "device"), Entry("Ajustes root", "", Icons.Default.Tune, "tweaks"), Entry("Acceso", "", Icons.Default.Lock, "priv"), Entry("Emparejar ADB (sin Shizuku)", "Vincula por depuración inalámbrica (Android 11+)", Icons.Default.Wifi, "pair"),
     Entry("Shell ADB inalámbrico", "Conecta y ejecuta comandos tras emparejar", Icons.Default.Terminal, "adbwifi"),
     Entry("Terminal local", "Shell del sistema dentro de FrTune, sin Termux ni root", Icons.Default.Code, "localsh"),
+    Entry("Linux (proot)", "Kali/Debian rootless dentro de FrTune, sin Termux ni root", Icons.Default.DeveloperBoard, "proot"),
     Entry("Consola ADB", "", Icons.Default.Terminal, "adb"),
 )
 

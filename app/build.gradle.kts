@@ -65,6 +65,9 @@ android {
     packaging.resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/**", "META-INF/*.md")
     // dexlib2, baksmali y smali traen cada uno un *.properties con el mismo nombre.
     packaging.resources.pickFirsts += setOf("baksmali.properties", "smali.properties", "dexlib2.properties", "META-INF/services/**")
+    // proot/loader se empaquetan como .so pero son ejecutables: no comprimir (deben quedar en disco).
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.keepDebugSymbols += setOf("**/libproot.so", "**/libproot_loader.so")
     testOptions.unitTests {
         isIncludeAndroidResources = true
         // Robolectric descarga Android por su cuenta; Maven Central limita esas peticiones en CI, su espejo en Google no.
@@ -114,6 +117,8 @@ dependencies {
     // Conscrypt empaquetado: TLS 1.3 + exportación RFC 5705 (emparejamiento ADB) sin depender
     // del Conscrypt del sistema, restringido por hidden-API en Android reciente.
     implementation("org.conscrypt:conscrypt-android:2.5.2")
+    // Descompresión del rootfs de Linux (proot): tar + xz (xz ya presente arriba).
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     testImplementation("junit:junit:4.13.2")
     // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases
