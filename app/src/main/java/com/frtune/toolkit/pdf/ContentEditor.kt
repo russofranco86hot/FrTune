@@ -119,7 +119,7 @@ object ContentEditor {
                 val p = l.last()
                 val dx = r.originX - p.endX; val dy = r.originY - p.endY
                 val along = dx * p.cos + dy * p.sin; val across = -dx * p.sin + dy * p.cos
-                abs(across) < p.size * .25f && along > -p.size * .5f && along < p.size * 1.5f && abs(p.cos - r.cos) < .02f && abs(p.sin - r.sin) < .02f
+                abs(across) < p.size * .25f && along > -p.size * .5f && along < p.size && abs(p.cos - r.cos) < .02f && abs(p.sin - r.sin) < .02f
             }
             if (target != null) target += r else out += mutableListOf(r)
         }

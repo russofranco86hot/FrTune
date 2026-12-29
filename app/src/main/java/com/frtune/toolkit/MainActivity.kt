@@ -68,6 +68,10 @@ class MainActivity : ComponentActivity() {
         if (pdf?.scheme == "content") { PdfSession.incoming = pdf; target = "pdf" } else i.getStringExtra("route")?.takeIf { it in ROUTES }?.let { target = it }
     }
 
+    // Algunos sistemas no traen selector de archivos ni de fotos: se avisa en lugar de cerrar la app.
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) = try { super.startActivityForResult(intent, requestCode, options) } catch (e: android.content.ActivityNotFoundException) { toast("Este teléfono no tiene un selector para esta acción") }
+
     private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files") }
 }
 
