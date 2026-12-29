@@ -25,3 +25,7 @@
 -dontwarn org.antlr.**
 -dontwarn afu.org.checkerframework.**
 -dontwarn org.checkerframework.**
+-dontwarn jadx.**
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
+-dontwarn javax.xml.**

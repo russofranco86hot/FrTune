@@ -29,7 +29,15 @@ fun ApkScreen() {
     var tab by remember { mutableIntStateOf(0) }
     var classes by remember { mutableStateOf<List<String>?>(null) }
     var q by remember { mutableStateOf("") }
-    var smali by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var codeMode by remember { mutableIntStateOf(0) }
+    var code by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selected, codeMode, apk) {
+        val a = apk; val name = selected
+        if (a != null && name != null) { code = null; code = io { if (codeMode == 0) ApkInspect.smali(a.path, name) else ApkJadx.java(a.path, name) } }
+    }
+    DisposableEffect(Unit) { onDispose { ApkJadx.close() } }
 
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
@@ -49,10 +57,10 @@ fun ApkScreen() {
         job.run("Leyendo APK…") { apk = io { runCatching { c.packageManager.getApplicationInfo(pkg, 0).sourceDir }.getOrNull()?.let { ApkInspect.info(c, it) } } }
     }
 
-    smali?.let { BackHandler { smali = null } }
+    selected?.let { BackHandler { selected = null; code = null } }
 
     Screen("Inspector de APK", actions = {
-        apk?.let { IconButton({ apk = null; classes = null; smali = null }) { Icon(Icons.Default.Close, "Cerrar APK") } }
+        apk?.let { IconButton({ apk = null; classes = null; selected = null; code = null; ApkJadx.close() }) { Icon(Icons.Default.Close, "Cerrar APK") } }
     }) {
         val a = apk
         when {
@@ -60,29 +68,41 @@ fun ApkScreen() {
                 Panel("Elige un APK") {
                     Item("Aplicación instalada", "Inspecciona el APK de una app del dispositivo") { pickApp = true }
                     Item("Archivo .apk", "Abre un APK del almacenamiento") { openFile.launch("application/vnd.android.package-archive") }
-                    Text("Verás su identidad, permisos, componentes, firma, el contenido del paquete y el código de sus clases desensamblado a smali.", color = Ash)
+                    Text("Verás su identidad, permisos, componentes, firma, el manifiesto descodificado, el contenido del paquete y el código de sus clases (smali o Java descompilado).", color = Ash)
                 }
             }
-            smali != null -> {
-                Row(Modifier.fillMaxWidth().padding(8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ smali = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-                    Text(smali!!.first.substringAfterLast('.'), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    IconButton({ c.copy(smali!!.second) }) { Icon(Icons.Default.ContentCopy, "Copiar") }
-                }
-                SelectionContainer(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) { val lines = smali!!.second.lines(); items(lines.size) { Mono(lines[it]) } } }
-            }
+            selected != null -> ClassViewer(selected!!, codeMode, code, { codeMode = it }, { selected = null; code = null }) { code?.let { c.copy(it) } }
             else -> {
                 Text(a.label, Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Text(a.pkg, Modifier.padding(16.dp, 0.dp), color = Ash, style = MaterialTheme.typography.bodySmall)
-                Tabs(listOf("Resumen", "Contenido", "Clases"), tab) { tab = it; if (it == 2 && classes == null) job.run("Leyendo clases…") { classes = io { runCatching { ApkInspect.classes(a.path) }.getOrElse { emptyList() } } } }
+                Tabs(listOf("Resumen", "Manifiesto", "Contenido", "Clases"), tab) { tab = it; if (it == 3 && classes == null) job.run("Leyendo clases…") { classes = io { runCatching { ApkInspect.classes(a.path) }.getOrElse { emptyList() } } } }
                 when (tab) {
                     0 -> Overview(a)
-                    1 -> Contents(a)
-                    2 -> ClassList(classes, q, { q = it }) { name -> job.run("Desensamblando…") { val s = io { ApkInspect.smali(a.path, name) }; smali = name to s } }
+                    1 -> Manifest(a)
+                    2 -> Contents(a)
+                    3 -> ClassList(classes, q, { q = it }) { name -> codeMode = 0; selected = name }
                 }
             }
         }
     }
+}
+
+@Composable private fun ColumnScope.ClassViewer(name: String, mode: Int, code: String?, onMode: (Int) -> Unit, onBack: () -> Unit, onCopy: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+        Text(name.substringAfterLast('.'), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        IconButton(onCopy) { Icon(Icons.Default.ContentCopy, "Copiar") }
+    }
+    Tabs(listOf("Smali", "Java"), mode, onMode)
+    if (code == null) Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { CircularProgressIndicator() }
+    else SelectionContainer(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) { val lines = code.lines(); items(lines.size) { Mono(lines[it]) } } }
+}
+
+@Composable private fun ColumnScope.Manifest(a: ApkInfo) {
+    val text by produceState<String?>(null, a.path) { value = io { ApkJadx.manifest(a.path) } }
+    val t = text
+    if (t == null) { Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { CircularProgressIndicator() }; return }
+    SelectionContainer(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) { val lines = t.lines(); items(lines.size) { Mono(lines[it]) } } }
 }
 
 @Composable private fun ColumnScope.Overview(a: ApkInfo) = Scrolling {

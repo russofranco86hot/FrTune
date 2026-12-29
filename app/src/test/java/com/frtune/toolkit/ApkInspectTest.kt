@@ -1,6 +1,7 @@
 package com.frtune.toolkit
 
 import com.frtune.toolkit.apk.ApkInspect
+import com.frtune.toolkit.apk.ApkJadx
 import org.jf.dexlib2.AccessFlags
 import org.jf.dexlib2.DexFileFactory
 import org.jf.dexlib2.Opcodes
@@ -48,5 +49,13 @@ class ApkInspectTest {
 
     @Test fun typeConversion() {
         assertEquals("com.foo.Bar", ApkInspect.typeToJava("Lcom/foo/Bar;"))
+    }
+
+    @Test fun decompilesToJava() {
+        val apk = fakeApk()
+        try {
+            val s = ApkJadx.java(apk, "com.test.Foo")
+            assertTrue("java: $s", s.contains("class Foo"))
+        } finally { ApkJadx.close() }
     }
 }

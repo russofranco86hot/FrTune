@@ -74,12 +74,14 @@ jobs:
 
       - name: Verificar firma
         if: github.event_name != 'pull_request'
+        env:
+          VERSION: 1.0.${{ github.run_number }}
         run: |
           tool=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           mkdir -p out
           for abi in universal arm64-v8a armeabi-v7a; do
             "$tool" verify "app/build/outputs/apk/release/app-$abi-release.apk"
-            cp "app/build/outputs/apk/release/app-$abi-release.apk" "out/FrTune-$abi.apk"
+            cp "app/build/outputs/apk/release/app-$abi-release.apk" "out/FrTune-$VERSION-$abi.apk"
           done
 
       - name: Borrar clave
@@ -112,7 +114,7 @@ jobs:
         run: |
           {
             printf '%s\n\n' "$CAMBIOS" | grep -vE '^(Co-Authored-By|Claude-Session):' || true
-            echo "**FrTune-arm64-v8a.apk** es la versión para casi todos los móviles actuales. Si no se instala, usa **FrTune-universal.apk**."
+            echo "El nombre de cada APK incluye la versión. **FrTune-${TAG#v}-arm64-v8a.apk** es la variante para casi todos los móviles actuales; si no se instala, usa **FrTune-${TAG#v}-universal.apk**."
           } > notas.md
           # Al repetir una ejecución la release ya existe: sólo se sustituyen los APK.
           if gh release view "$TAG" >/dev/null 2>&1; then

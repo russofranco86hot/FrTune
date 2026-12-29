@@ -59,6 +59,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true; aidl = true }
     packaging.resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/**", "META-INF/*.md")
+    // dexlib2, baksmali y smali traen cada uno un *.properties con el mismo nombre.
+    packaging.resources.pickFirsts += setOf("baksmali.properties", "smali.properties", "dexlib2.properties", "META-INF/services/**")
     testOptions.unitTests {
         isIncludeAndroidResources = true
         // Robolectric descarga Android por su cuenta; Maven Central limita esas peticiones en CI, su espejo en Google no.
@@ -99,6 +101,9 @@ dependencies {
     implementation("org.smali:baksmali:2.5.2")
     // Guava (variante android) directa: la necesita dexlib2 y aporta ListenableFuture para CameraX.
     implementation("com.google.guava:guava:33.3.1-android")
+    // Descompilación a Java y descodificación de recursos/manifiesto en el dispositivo.
+    implementation("io.github.skylot:jadx-core:1.5.0")
+    implementation("io.github.skylot:jadx-dex-input:1.5.0")
 
     testImplementation("junit:junit:4.13.2")
     // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases
