@@ -57,11 +57,14 @@ fun DevToolsScreen() {
 
     val web = remember {
         WebView(c).apply {
+            setBackgroundColor(android.graphics.Color.WHITE)
+            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            settings.userAgentString = settings.userAgentString?.replace("; wv", "")
             @Suppress("DEPRECATION")
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             WebView.setWebContentsDebuggingEnabled(true)
@@ -83,6 +86,8 @@ fun DevToolsScreen() {
         }
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
+    // Carga una página de inicio para que la vista no quede en negro al abrir.
+    LaunchedEffect(Unit) { if (current.isEmpty()) web.loadDataWithBaseURL("https://frtune.local/", START, "text/html", "utf-8", null) }
 
     fun open() {
         var u = address.trim()
@@ -137,6 +142,15 @@ private fun unquote(r: String?): String {
         r.substring(1, r.length - 1).replace("\\n", "\n").replace("\\t", "\t").replace("\\\"", "\"").replace("\\\\", "\\").replace("\\u003C", "<").replace("\\u003E", ">").replace("\\u0026", "&")
     else r
 }
+
+private const val START = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#fff;color:#222;font:16px system-ui,sans-serif}
+.wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center}
+h1{margin:0;font-size:20px;color:#b23b00}p{margin:0;max-width:34ch;color:#555}</style></head>
+<body><div class="wrap"><h1>DevTools web</h1>
+<p>Escribe una URL o una búsqueda arriba y pulsa «Ir».</p>
+<p>Luego usa las pestañas Consola, Red y Fuente para inspeccionar la página.</p></div></body></html>"""
 
 private const val OBSERVE = """(function(){try{if(window.__frtNet)return;window.__frtNet=1;
 new PerformanceObserver(function(l){l.getEntries().forEach(function(e){if(e.entryType==='resource'){
