@@ -14,3 +14,14 @@
 -keep class com.frtune.toolkit.priv.IUserService { *; }
 -keep class com.frtune.toolkit.priv.IUserService$* { *; }
 -keep class com.frtune.toolkit.priv.UserService { *; }
+
+# Inspector de APK (dexlib2/baksmali) y Guava: referencias opcionales ausentes en Android
+-dontwarn com.google.**
+-dontwarn org.jf.**
+-dontwarn javax.annotation.**
+-dontwarn javax.lang.model.**
+-dontwarn java.lang.management.**
+-dontwarn sun.misc.**
+-dontwarn org.antlr.**
+-dontwarn afu.org.checkerframework.**
+-dontwarn org.checkerframework.**

@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// dexlib2 arrastra Guava completo; CameraX/ML Kit solo traen el stub vacío «listenablefuture».
+// Unificamos a una sola Guava (variante android) y quitamos el stub para evitar el choque de ListenableFuture.
+configurations.all {
+    exclude(group = "com.google.guava", module = "listenablefuture")
+    resolutionStrategy { force("com.google.guava:guava:33.3.1-android") }
+}
+
 // Datos de firma: los inyecta CI desde los secrets del repositorio.
 fun signingValue(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
 val releaseStore = signingValue("FRTUNE_KEYSTORE_FILE")
@@ -87,6 +94,11 @@ dependencies {
     // Privilegios ADB sin PC
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Inspector de APK: desensamblado DEX a smali en el propio dispositivo.
+    implementation("org.smali:dexlib2:2.5.2")
+    implementation("org.smali:baksmali:2.5.2")
+    // Guava (variante android) directa: la necesita dexlib2 y aporta ListenableFuture para CameraX.
+    implementation("com.google.guava:guava:33.3.1-android")
 
     testImplementation("junit:junit:4.13.2")
     // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases
