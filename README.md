@@ -11,7 +11,7 @@ Toolkit avanzado para Android 8 o superior. Todo se procesa en el teléfono, sin
 | **PDF** | Editar texto existente, añadir texto, imágenes y dibujos, resaltar, formas, firma manuscrita y digital, censura irreversible, OCR, formularios, organizar páginas, unir, dividir, comprimir, proteger, marca de agua, numeración, exportar a imágenes o texto, crear desde fotos, texto o escáner |
 | **QR** | 11 tipos de contenido, 10 plantillas, 8 formas de módulo, degradados, imagen de fondo, logotipo, comprobación de lectura, escáner por cámara o imagen e historial |
 | **Acceso** | Privilegios ADB sin PC con Shizuku (o root): se concede permisos a sí misma, captura el dispositivo entero, gestiona apps y lee el registro, sin ordenador |
-| **Sistema** | Monitor de CPU, RAM y temperaturas, gestor de apps y APK, archivos con análisis de espacio y ZIP, red (ping, traceroute, puertos, LAN, whois), procesos, terminal, registro, información del dispositivo y ajustes root |
+| **Sistema** | Monitor de CPU, RAM y temperaturas, gestor de apps y APK, archivos con análisis de espacio y ZIP, red (ping, traceroute, puertos, LAN, whois), procesos, terminal, consola ADB en el dispositivo, registro, información del dispositivo y ajustes root |
 
 ## Permisos que se activan a mano
 
