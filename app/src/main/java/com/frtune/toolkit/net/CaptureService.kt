@@ -200,7 +200,8 @@ class CaptureService : VpnService(), EngineHost {
 
     companion object {
         const val STOP = "stop"
-        const val MTU = 1500
+        /** Mayor que el de la red: menos paquetes por megabyte. Los sockets reales segmentan a su tamaño. */
+        const val MTU = 8192
         fun start(c: Context) = c.startForegroundService(Intent(c, CaptureService::class.java))
         fun stop(c: Context) { c.startService(Intent(c, CaptureService::class.java).setAction(STOP)) }
     }

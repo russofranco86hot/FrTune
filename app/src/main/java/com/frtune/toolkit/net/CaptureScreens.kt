@@ -51,7 +51,7 @@ fun CaptureScreen() {
     }, fab = {
         ExtendedFloatingActionButton(
             onClick = { if (running) CaptureService.stop(c) else { val i = VpnService.prepare(c); if (i != null) vpn.launch(i) else CaptureService.start(c) } },
-            icon = { Icon(if (running) Icons.Default.Stop else Icons.Default.PlayArrow, null) }, text = { Text(if (running) "Detener" else "Capturar") },
+            icon = { Icon(if (running) Icons.Default.Stop else Icons.Default.PlayArrow, if (running) "Detener" else "Capturar") }, text = { Text(if (running) "Detener" else "Capturar") },
             containerColor = if (running) EmberHigh else Fire, contentColor = if (running) Bone else Ink,
         )
     }) {
@@ -69,7 +69,7 @@ fun CaptureScreen() {
 private fun ColumnScope.Connections(running: Boolean, onOpen: (Long) -> Unit) {
     var q by remember { mutableStateOf("") }
     var f by remember { mutableStateOf(Filter.ALL) }
-    val list by live(emptyList<Conn>(), q, f) {
+    val loaded by live<List<Conn>?>(null, q, f) {
         CaptureStore.list().asReversed().filter { x ->
             when (f) {
                 Filter.ALL -> true
@@ -79,11 +79,12 @@ private fun ColumnScope.Connections(running: Boolean, onOpen: (Long) -> Unit) {
             } && (q.isBlank() || listOf(x.host, x.dst, x.info, Apps.uid(x.uid).label, x.app, x.dstPort.toString()).any { it?.contains(q, true) == true })
         }
     }
+    val list = loaded.orEmpty()
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Field(q, { q = it }, "Buscar app, dominio, IP o puerto")
         Chips(Filter.entries, f, { it.label }) { f = it }
     }
-    if (list.isEmpty()) Empty(if (running) "Esperando tráfico" else "Captura detenida", if (running) "Las conexiones aparecerán aquí en cuanto una app use la red." else "Pulsa Capturar para ver qué conexiones abre cada app. El análisis ocurre dentro del teléfono y no necesita root.")
+    if (loaded?.isEmpty() == true) Empty(if (running) "Esperando tráfico" else "Captura detenida", if (running) "Las conexiones aparecerán aquí en cuanto una app use la red." else "Pulsa Capturar para ver qué conexiones abre cada app. El análisis ocurre dentro del teléfono y no necesita root.")
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 96.dp)) {
         items(list, { it.id }) { x ->
             val app = Apps.uid(x.uid)
@@ -106,9 +107,10 @@ private fun stateColor(s: ConnState) = when (s) { ConnState.OPEN -> Good; ConnSt
 
 @Composable
 private fun ColumnScope.AppTrafficList() {
-    val list by live(emptyList<AppTraffic>()) { CaptureStore.byApp() }
+    val loaded by live<List<AppTraffic>?>(null) { CaptureStore.byApp() }
+    val list = loaded.orEmpty()
     val v by Rules.version.collectAsStateWithLifecycle()
-    if (list.isEmpty()) Empty("Sin datos todavía", "Inicia una captura para ver el consumo por aplicación en tiempo real.")
+    if (loaded?.isEmpty() == true) Empty("Sin datos todavía", "Inicia una captura para ver el consumo por aplicación en tiempo real.")
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 96.dp)) {
         items(list, { it.uid }) { t ->
             val a = Apps.uid(t.uid)
@@ -275,9 +277,10 @@ fun hex(b: ByteArray, max: Int = Int.MAX_VALUE): String = buildString {
 @Composable
 private fun ColumnScope.RawView(conn: Conn) {
     var asHex by remember { mutableStateOf(true) }
-    val data by live(emptyList<Chunk>()) { conn.payload() }
+    val loaded by live<List<Chunk>?>(null) { conn.payload() }
+    val data = loaded.orEmpty()
     Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Chips(listOf(true, false), asHex, { if (it) "Hexadecimal" else "Texto" }) { asHex = it } }
-    if (data.isEmpty()) Empty("Sin datos guardados", "Activa «Guardar contenido» en Opciones y repite la captura.")
+    if (loaded?.isEmpty() == true) Empty("Sin datos guardados", "Activa «Guardar contenido» en Opciones y repite la captura.")
     SelectionContainer(Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(data.size) { i ->

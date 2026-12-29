@@ -1,0 +1,53 @@
+# FrTune
+
+Toolkit avanzado para Android 8 o superior. Todo se procesa en el teléfono, sin anuncios, cuentas ni pagos.
+
+| Módulo | Qué hace |
+| --- | --- |
+| **Monitor de red** | Conexiones por app en tiempo real mediante VPN local (sin root), dominio por SNI/DNS/HTTP, peticiones y respuestas HTTP, datos sin procesar en hexadecimal o texto, volcado PCAP, exportación CSV y cortafuegos por app y dominio |
+| **Batería y datos** | Consumo por app en datos móviles y Wi‑Fi (hoy, 7 y 30 días), actividad de batería por app, corriente, temperatura y capacidad |
+| **NFC** | Lectura de NFC‑A/B/F/V, volcado de memoria, 13 tipos de registro, 42 tareas y condiciones, copia, borrado, contraseña NTAG21x, bloqueo y comandos directos |
+| **Ubicación simulada** | Punto fijo, rutas con velocidad, mando flotante, altitud, precisión, variación, favoritos y recientes |
+| **PDF** | Editar texto existente, añadir texto, imágenes y dibujos, resaltar, formas, firma manuscrita y digital, censura irreversible, OCR, formularios, organizar páginas, unir, dividir, comprimir, proteger, marca de agua, numeración, exportar a imágenes o texto, crear desde fotos, texto o escáner |
+| **QR** | 11 tipos de contenido, 10 plantillas, 8 formas de módulo, degradados, imagen de fondo, logotipo, comprobación de lectura, escáner por cámara o imagen e historial |
+| **Sistema** | Monitor de CPU, RAM y temperaturas, gestor de apps y APK, archivos con análisis de espacio y ZIP, red (ping, traceroute, puertos, LAN, whois), procesos, terminal, registro, información del dispositivo y ajustes root |
+
+## Permisos que se activan a mano
+
+- **Datos por app:** Ajustes › Acceso a datos de uso › FrTune.
+- **Ubicación simulada:** Opciones de desarrollador › Elegir app de ubicación de prueba › FrTune.
+- **Batería medida por Android** (opcional, una sola vez):
+  ```
+  adb shell pm grant com.frtune.toolkit android.permission.BATTERY_STATS
+  ```
+- **Registro de todas las apps** (opcional):
+  ```
+  adb shell pm grant com.frtune.toolkit android.permission.READ_LOGS
+  ```
+
+## Límites conocidos
+
+- El contenido de HTTPS y QUIC está cifrado y no se descifra: se ven app, dominio, tamaño y tiempos.
+- Sólo puede haber una VPN activa en Android, así que la captura no convive con otra VPN.
+- Desde Android 10 las apps no pueden encender o apagar el Wi‑Fi (ni el Bluetooth desde Android 12). Sin root, esas tareas abren el panel del sistema.
+- Las etiquetas RFID de 125 kHz no son compatibles con el hardware NFC de los teléfonos.
+- El OCR reconoce alfabetos latinos.
+
+## Compilación y firma
+
+Cada push a `main` o `claude/**` ejecuta las pruebas y genera los APK firmados, disponibles en *Actions › Compilar APK › FrTune‑APK*. Una etiqueta `v*` publica además una release.
+
+Secrets necesarios (entre paréntesis, otros nombres aceptados):
+
+| Secret | Contenido |
+| --- | --- |
+| `KEYSTORE_BASE64` (`ANDROID_KEYSTORE_BASE64`, `SIGNING_KEYSTORE_BASE64`, `SIGNING_KEY`, `KEYSTORE_FILE`, `KEYSTORE`) | Almacén de claves en base64 |
+| `KEYSTORE_PASSWORD` (`ANDROID_KEYSTORE_PASSWORD`, `SIGNING_STORE_PASSWORD`, `KEY_STORE_PASSWORD`, `STORE_PASSWORD`) | Contraseña del almacén |
+| `KEY_ALIAS` (`ANDROID_KEY_ALIAS`, `SIGNING_KEY_ALIAS`, `KEYSTORE_ALIAS`, `ALIAS`) | Alias |
+| `KEY_PASSWORD` (`ANDROID_KEY_PASSWORD`, `SIGNING_KEY_PASSWORD`) | Contraseña de la clave; si falta se usa la del almacén |
+
+En local, con JDK 17 y el SDK de Android:
+
+```
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
