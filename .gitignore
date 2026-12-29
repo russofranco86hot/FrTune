@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+# Firma: nunca subir al repositorio
+*.jks
+*.keystore
+*.p12
+# Aplicaciones de referencia de terceros
+*.apk

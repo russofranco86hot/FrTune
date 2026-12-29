@@ -1,0 +1,91 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Datos de firma: los inyecta CI desde los secrets del repositorio.
+fun signingValue(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+val releaseStore = signingValue("FRTUNE_KEYSTORE_FILE")
+
+android {
+    namespace = "com.frtune.toolkit"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.frtune.toolkit"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = (System.getenv("FRTUNE_VERSION_CODE") ?: "1").toInt()
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = file(releaseStore)
+            storePassword = signingValue("FRTUNE_KEYSTORE_PASSWORD")
+            keyAlias = signingValue("FRTUNE_KEY_ALIAS")
+            keyPassword = signingValue("FRTUNE_KEY_PASSWORD") ?: signingValue("FRTUNE_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    splits.abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86_64")
+        isUniversalApk = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true; buildConfig = true }
+    packaging.resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/**", "META-INF/*.md")
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        // Robolectric descarga Android por su cuenta; Maven Central limita esas peticiones en CI, su espejo en Google no.
+        all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2"); it.maxHeapSize = "2g"; it.systemProperty("frtune.shots", rootProject.file("build/shots").path) }
+    }
+    lint { abortOnError = true; checkReleaseBuilds = false }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.navigation:navigation-compose:2.8.9")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.core:core-ktx:1.15.0")
+
+    // PDF
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    // QR
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    // Mapa
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
+
+    testImplementation("junit:junit:4.13.2")
+    // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases
+    testImplementation("org.robolectric:robolectric:4.14.1") { exclude(group = "org.bouncycastle") }
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
