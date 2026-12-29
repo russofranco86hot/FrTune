@@ -50,7 +50,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; aidl = true }
     packaging.resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/**", "META-INF/*.md")
     testOptions.unitTests {
         isIncludeAndroidResources = true
@@ -82,6 +82,9 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     // Mapa
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    // Privilegios ADB sin PC
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     testImplementation("junit:junit:4.13.2")
     // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases

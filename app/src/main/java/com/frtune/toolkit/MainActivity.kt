@@ -45,6 +45,7 @@ import com.frtune.toolkit.nfc.NfcScreen
 import com.frtune.toolkit.pdf.*
 import com.frtune.toolkit.qr.QrScreen
 import com.frtune.toolkit.tools.*
+import com.frtune.toolkit.priv.AccesoScreen
 import com.frtune.toolkit.ui.*
 import com.frtune.toolkit.usage.UsageScreen
 
@@ -72,7 +73,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) = try { super.startActivityForResult(intent, requestCode, options) } catch (e: android.content.ActivityNotFoundException) { toast("Este teléfono no tiene un selector para esta acción") }
 
-    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files") }
+    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv") }
 }
 
 @Composable
@@ -97,6 +98,7 @@ fun Root(target: String? = null, onHandled: () -> Unit = {}) {
             composable("terminal") { TerminalScreen() }
             composable("log") { LogScreen() }
             composable("tweaks") { TweaksScreen() }
+            composable("priv") { AccesoScreen() }
             composable("apps") { AppsScreen() }
             composable("app/{pkg}") { AppDetail(it.arguments!!.getString("pkg")!!) }
             composable("files") { FilesScreen() }
@@ -117,7 +119,7 @@ private val MAIN = listOf(
 private val SYSTEM = listOf(
     Entry("Monitor", "", Icons.Default.Speed, "monitor"), Entry("Aplicaciones", "", Icons.Default.Apps, "apps"), Entry("Archivos", "", Icons.Default.Folder, "files"),
     Entry("Red", "", Icons.Default.NetworkCheck, "net"), Entry("Procesos", "", Icons.Default.Memory, "process"), Entry("Terminal", "", Icons.Default.Terminal, "terminal"),
-    Entry("Registro", "", Icons.AutoMirrored.Filled.Article, "log"), Entry("Dispositivo", "", Icons.Default.PhoneAndroid, "device"), Entry("Ajustes root", "", Icons.Default.Tune, "tweaks"),
+    Entry("Registro", "", Icons.AutoMirrored.Filled.Article, "log"), Entry("Dispositivo", "", Icons.Default.PhoneAndroid, "device"), Entry("Ajustes root", "", Icons.Default.Tune, "tweaks"), Entry("Acceso", "", Icons.Default.Lock, "priv"),
 )
 
 @Composable

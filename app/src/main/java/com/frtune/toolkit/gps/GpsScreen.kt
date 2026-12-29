@@ -5,6 +5,8 @@ import android.location.Geocoder
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
@@ -55,6 +57,9 @@ fun GpsScreen() {
     var hist by remember { mutableStateOf(Places.load("gps.hist")) }
     var sheet by remember { mutableStateOf("") }
     val dev by onResumeValue { runCatching { Settings.Global.getInt(c.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1 }.getOrDefault(true) }
+    // Se re-comprueba cada vez que la pantalla vuelve al frente (p. ej. al regresar de ajustes).
+    val authorized by onResumeValue { Mock.authorized(c) }
+    val openDev = { c.open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); c.toast("Baja hasta «Seleccionar aplicación de ubicación de prueba» y elige FrTune") }
 
     val map = remember {
         MapView(c).apply {
@@ -65,6 +70,22 @@ fun GpsScreen() {
     }
     DisposableEffect(Unit) { map.onResume(); onDispose { map.onPause(); map.onDetach() } }
     fun goTo(g: Geo) { sel = g; map.controller.animateTo(GeoPoint(g.lat, g.lon)) }
+
+    // Botón «mi ubicación real»: centra el mapa donde está de verdad el teléfono.
+    val lm = remember { c.getSystemService(android.location.LocationManager::class.java) }
+    fun locateNow() {
+        val providers = buildList {
+            add(android.location.LocationManager.GPS_PROVIDER); add(android.location.LocationManager.NETWORK_PROVIDER)
+            if (android.os.Build.VERSION.SDK_INT >= 31) add(android.location.LocationManager.FUSED_PROVIDER)
+        }
+        val loc = try { providers.firstNotNullOfOrNull { lm?.getLastKnownLocation(it) } } catch (e: SecurityException) { null }
+        if (loc != null) goTo(Geo(loc.latitude, loc.longitude)) else c.toast("Activa el GPS y espera a tener señal")
+    }
+    val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) locateNow() else c.toast("Hace falta el permiso de ubicación") }
+    val locate = {
+        if (c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) locateNow()
+        else askLoc.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
+    }
 
     val start = {
         try {
@@ -105,7 +126,8 @@ fun GpsScreen() {
             }, enabled = q.isNotBlank()) { Icon(Icons.Default.Search, "Buscar") }
         }
         Chips(listOf(false, true), routeMode, { if (it) "Ruta" else "Punto fijo" }, Modifier.padding(16.dp, 4.dp)) { routeMode = it }
-        AndroidView({ map }, Modifier.weight(1f).fillMaxWidth().clipToBounds()) { m ->
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        AndroidView({ map }, Modifier.matchParentSize().clipToBounds()) { m ->
             m.overlays.clear()
             m.overlays += MapEventsOverlay(object : MapEventsReceiver {
                 override fun singleTapConfirmedHelper(p: GeoPoint): Boolean { val g = Geo(p.latitude, p.longitude); if (routeMode) route += g else sel = g; return true }
@@ -119,8 +141,11 @@ fun GpsScreen() {
             current?.let { pin(it, "Posición simulada") }
             m.invalidate()
         }
+            SmallFloatingActionButton({ locate() }, Modifier.align(Alignment.BottomEnd).padding(12.dp)) { Icon(Icons.Default.MyLocation, "Mi ubicación real") }
+        }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!dev) Item("Activa las opciones de desarrollador", "Ajustes › Información del teléfono › toca 7 veces «Número de compilación»", Icons.Default.Info) { c.open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
+            else if (!authorized) Item("Autoriza FrTune como ubicación de prueba", "Opciones de desarrollador › «Seleccionar aplicación de ubicación de prueba» › FrTune", Icons.Default.Info) { openDev() }
             if (routeMode) Row(verticalAlignment = Alignment.CenterVertically) {
                 val km = route.zipWithNext { a, b -> GeoMath.distance(a, b) }.sum() / 1000
                 Text(if (route.isEmpty()) "Toca el mapa para trazar la ruta" else "%d puntos · %.2f km · %.0f min a %.0f km/h".format(route.size, km, km / Mock.speed * 60, Mock.speed), Modifier.weight(1f), color = Ash)
@@ -128,9 +153,9 @@ fun GpsScreen() {
                 IconButton({ route.clear() }, enabled = route.isNotEmpty()) { Icon(Icons.Default.Delete, "Borrar ruta") }
             } else Text(sel.text(), color = Ash)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ start() }, Modifier.weight(1f), enabled = !routeMode || route.size > 1) { Text(if (current == null) "Iniciar" else "Aplicar") }
+                Button({ if (!authorized) openDev() else start() }, Modifier.weight(1f), enabled = !routeMode || route.size > 1) { Text(if (current == null) "Iniciar" else "Aplicar") }
                 if (current != null) OutlinedButton({ MockService.stop(c) }, Modifier.weight(1f)) { Text("Detener") }
-                else OutlinedButton({ c.open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }, Modifier.weight(1f)) { Text("Autorizar app") }
+                else if (!authorized) OutlinedButton({ openDev() }, Modifier.weight(1f)) { Text("Autorizar app") }
             }
             Text("© OpenStreetMap", color = Ash, style = MaterialTheme.typography.labelSmall)
         }

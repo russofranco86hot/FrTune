@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.frtune.toolkit.tools.Shell
 import com.frtune.toolkit.ui.*
+import com.frtune.toolkit.priv.PrivLevel
+import com.frtune.toolkit.priv.Priv
 import java.util.Calendar
 
 enum class Period(val label: String, val days: Int) { TODAY("Hoy", 0), WEEK("7 días", 7), MONTH("30 días", 30) }
@@ -191,15 +193,15 @@ private fun ColumnScope.BatteryList(measured: Boolean, period: Period) {
             Panel(modifier = Modifier.padding(16.dp, 4.dp)) {
                 if (m) Text("Actividad medida por Android desde la última carga completa. El porcentaje compara las apps entre sí.", color = Ash)
                 else {
-                    Text("Estimación según pantalla, servicios y red. Para usar CPU, wakelocks y GPS medidos por Android, concede el permiso una sola vez con root o desde un PC:", color = Ash)
-                    Mono(cmd)
+                    Text("Estimación según pantalla, servicios y red. Para usar CPU, wakelocks y GPS medidos por Android, concede el permiso una sola vez. Con ADB (Shizuku) o root se hace aquí mismo, sin PC:", color = Ash)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ c.copy(cmd) }) { Text("Copiar") }
-                        OutlinedButton({ job.run("Solicitando root…") {
-                            io { Shell.root("pm grant ${c.packageName} android.permission.BATTERY_STATS") }
-                            m = UsageRepo.hasBatteryStats(c); if (!m) c.toast("No se pudo conceder con root")
-                        } }) { Text("Usar root") }
+                        Button({ job.run("Concediendo…") {
+                            io { Priv.grantSelf("android.permission.BATTERY_STATS") }
+                            m = UsageRepo.hasBatteryStats(c); c.toast(if (m) "Concedido" else "Actívalo primero en «Acceso»")
+                        } }) { Text("Conceder aquí") }
+                        OutlinedButton({ c.copy(cmd) }) { Text("Copiar para PC") }
                     }
+                    Mono(cmd)
                 }
             }
         }

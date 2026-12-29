@@ -7,12 +7,16 @@ Toolkit avanzado para Android 8 o superior. Todo se procesa en el teléfono, sin
 | **Monitor de red** | Conexiones por app en tiempo real mediante VPN local (sin root), dominio por SNI/DNS/HTTP, peticiones y respuestas HTTP, datos sin procesar en hexadecimal o texto, volcado PCAP, exportación CSV y cortafuegos por app y dominio |
 | **Batería y datos** | Consumo por app en datos móviles y Wi‑Fi (hoy, 7 y 30 días), actividad de batería por app, corriente, temperatura y capacidad |
 | **NFC** | Lectura de NFC‑A/B/F/V, volcado de memoria, 13 tipos de registro, 42 tareas y condiciones, copia, borrado, contraseña NTAG21x, bloqueo y comandos directos |
-| **Ubicación simulada** | Punto fijo, rutas con velocidad, mando flotante, altitud, precisión, variación, favoritos y recientes |
+| **Ubicación simulada** | Punto fijo, rutas con velocidad, mando flotante, botón de ubicación real, altitud, precisión, variación, favoritos y recientes; detecta y guía la autorización como app de ubicación de prueba |
 | **PDF** | Editar texto existente, añadir texto, imágenes y dibujos, resaltar, formas, firma manuscrita y digital, censura irreversible, OCR, formularios, organizar páginas, unir, dividir, comprimir, proteger, marca de agua, numeración, exportar a imágenes o texto, crear desde fotos, texto o escáner |
 | **QR** | 11 tipos de contenido, 10 plantillas, 8 formas de módulo, degradados, imagen de fondo, logotipo, comprobación de lectura, escáner por cámara o imagen e historial |
+| **Acceso** | Privilegios ADB sin PC con Shizuku (o root): se concede permisos a sí misma, captura el dispositivo entero, gestiona apps y lee el registro, sin ordenador |
 | **Sistema** | Monitor de CPU, RAM y temperaturas, gestor de apps y APK, archivos con análisis de espacio y ZIP, red (ping, traceroute, puertos, LAN, whois), procesos, terminal, registro, información del dispositivo y ajustes root |
 
 ## Permisos que se activan a mano
+
+Con **Shizuku** o root, FrTune se concede estos permisos sola desde la pantalla **Acceso**, sin PC. El modo manual sigue disponible:
+
 
 - **Datos por app:** Ajustes › Acceso a datos de uso › FrTune.
 - **Ubicación simulada:** Opciones de desarrollador › Elegir app de ubicación de prueba › FrTune.

@@ -21,12 +21,14 @@ class App : Application() {
         }
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Servicios activos", NotificationManager.IMPORTANCE_LOW))
+        com.frtune.toolkit.priv.Priv.init()
         // Restos de sesiones anteriores
         Thread { File(cacheDir, "share").deleteRecursively() }.start()
     }
 
     companion object {
         const val CHANNEL = "services"
+        const val PKG = "com.frtune.toolkit"
         lateinit var ctx: Context private set
         val prefs: SharedPreferences get() = ctx.getSharedPreferences("frtune", Context.MODE_PRIVATE)
     }

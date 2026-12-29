@@ -16,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.frtune.toolkit.ui.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.frtune.toolkit.priv.PrivLevel
+import com.frtune.toolkit.priv.Priv
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -46,11 +49,11 @@ fun AppDetail(pkg: String) {
     var tick by remember { mutableIntStateOf(0) }; var ask by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     val resumed by onResumeValue { System.nanoTime() }
     @Suppress("DEPRECATION") val pi = remember(tick, resumed) { runCatching { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES or PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS) }.getOrNull() ?: runCatching { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull() }
-    val rooted by produceState(false) { value = io { Shell.hasRoot() } }
+    val lvl by Priv.level.collectAsStateWithLifecycle(); val rooted = lvl != PrivLevel.NONE
     if (pi == null) { Screen("Aplicación") { Empty("No está instalada", "Puede que se haya desinstalado.") }; return }
     val ai = pi.applicationInfo!!; val label = pm.getApplicationLabel(ai).toString(); val u = Uri.parse("package:$pkg")
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { d -> if (d != null) job.run("Guardando…") { io { val f = export(pi); c.contentResolver.openOutputStream(d)!!.use { o -> f.inputStream().use { it.copyTo(o) } }; f.delete() }; c.toast("APK guardado") } }
-    fun root(cmd: String) = job.run("Aplicando…") { val r = io { Shell.root(cmd) }; c.toast(if (r.ok) "Hecho" else r.out.take(200)); tick++ }
+    fun root(cmd: String) = job.run("Aplicando…") { val r = io { Priv.exec(cmd) }; c.toast(if (r.ok) "Hecho" else r.out.take(200)); tick++ }
     ask?.let { (t, d, cmd) -> Confirm(t, d, "Continuar", { ask = null }) { root(cmd) } }
     val q = Shell.quote(pkg)
     Screen(label) { Scrolling {
@@ -62,7 +65,7 @@ fun AppDetail(pkg: String) {
                 OutlinedButton({ save.launch("$pkg." + if (ai.splitSourceDirs.isNullOrEmpty()) "apk" else "apks") }) { Text("Guardar APK") }
                 OutlinedButton({ job.run("Preparando…") { c.share(io { export(pi) }, "application/octet-stream") } }) { Text("Compartir APK") }
             } }
-        if (rooted) Panel("Acciones root") { @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (rooted) Panel("Acciones ADB / root") { @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ root("am force-stop $q") }) { Text("Forzar cierre") }
             OutlinedButton({ if (ai.enabled) ask = Triple("Desactivar $label", "Dejará de funcionar hasta que la actives de nuevo. Desactivar apps del sistema puede causar fallos.", "pm disable-user --user 0 $q") else root("pm enable $q") }) { Text(if (ai.enabled) "Desactivar" else "Activar") }
             OutlinedButton({ root("rm -rf /data/data/$q/cache/* /data/data/$q/code_cache/*") }) { Text("Borrar caché") }
@@ -78,7 +81,7 @@ fun AppDetail(pkg: String) {
         val boot = remember(tick, resumed) { pm.queryBroadcastReceivers(Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(pkg), PackageManager.MATCH_DISABLED_COMPONENTS).map { it.activityInfo.name } }
         if (boot.isNotEmpty()) Panel("Arranque con el sistema") { boot.forEach { n ->
             val on = pm.getComponentEnabledSetting(android.content.ComponentName(pkg, n)).let { it == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || it == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }
-            SwitchRow(n.substringAfterLast('.'), on, if (rooted) null else "Cambiarlo requiere root") { if (rooted) root("pm ${if (it) "enable" else "disable"} ${Shell.quote("$pkg/$n")}") else c.toast("Cambiarlo requiere root") } } }
+            SwitchRow(n.substringAfterLast('.'), on, if (rooted) null else "Cambiarlo requiere ADB o root") { if (rooted) root("pm ${if (it) "enable" else "disable"} ${Shell.quote("$pkg/$n")}") else c.toast("Cambiarlo requiere ADB o root") } } }
         val perms = pi.requestedPermissions.orEmpty().mapIndexed { i, p -> p to ((pi.requestedPermissionsFlags?.get(i) ?: 0) and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0) }.sortedByDescending { it.second }
         Panel("Permisos (${perms.count { it.second }} de ${perms.size} concedidos)") { perms.forEach { (p, g) -> Text(p.substringAfterLast('.'), color = if (g) Bone else Ash, style = MaterialTheme.typography.bodyMedium) } }
     } }

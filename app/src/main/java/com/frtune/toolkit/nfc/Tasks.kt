@@ -1,5 +1,8 @@
 package com.frtune.toolkit.nfc
 
+import com.frtune.toolkit.priv.Priv
+import com.frtune.toolkit.priv.PrivLevel
+
 import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
@@ -143,7 +146,7 @@ object Tasks {
         }
     }
 
-    private suspend fun root(cmd: String) { val r = withContext(Dispatchers.IO) { Shell.root(cmd) }; if (!r.ok) throw IllegalStateException("necesita root") }
+    private suspend fun root(cmd: String) { val r = withContext(Dispatchers.IO) { Priv.exec(cmd) }; if (!r.ok) throw IllegalStateException("necesita ADB o root") }
     private fun canWrite(c: Context) { if (!Settings.System.canWrite(c)) { c.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${c.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); throw IllegalStateException("autoriza «Modificar ajustes» y repite") } }
     private fun flag(v: String, cur: () -> Boolean) = if (v == "t") !cur() else v == "1"
     private fun Context.go(i: Intent) = startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -159,7 +162,7 @@ object Tasks {
                 val on = flag(a[0]) { wm.isWifiEnabled }
                 if (on != wm.isWifiEnabled) {
                     if (Build.VERSION.SDK_INT < 29) wm.isWifiEnabled = on
-                    else if (withContext(Dispatchers.IO) { !Shell.hasRoot() || !Shell.root("svc wifi ${if (on) "enable" else "disable"}").ok }) c.go(Intent(Settings.Panel.ACTION_WIFI))
+                    else if (withContext(Dispatchers.IO) { !Priv.privileged() || !Priv.exec("svc wifi ${if (on) "enable" else "disable"}").ok }) c.go(Intent(Settings.Panel.ACTION_WIFI))
                 }
             }
             TaskKind.BT -> {
@@ -167,7 +170,7 @@ object Tasks {
                 val on = flag(a[0]) { ad.isEnabled }
                 if (on != ad.isEnabled) {
                     if (Build.VERSION.SDK_INT < 31) { if (on) ad.enable() else ad.disable() }
-                    else if (withContext(Dispatchers.IO) { !Shell.hasRoot() || !Shell.root("svc bluetooth ${if (on) "enable" else "disable"}").ok }) c.go(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    else if (withContext(Dispatchers.IO) { !Priv.privileged() || !Priv.exec("svc bluetooth ${if (on) "enable" else "disable"}").ok }) c.go(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                 }
             }
             TaskKind.DATA -> root("svc data ${if (flag(a[0]) { Settings.Global.getInt(cr, "mobile_data", 1) == 1 }) "enable" else "disable"}")
@@ -187,7 +190,7 @@ object Tasks {
             TaskKind.ROTATE -> { canWrite(c); Settings.System.putInt(cr, Settings.System.ACCELEROMETER_ROTATION, if (flag(a[0]) { Settings.System.getInt(cr, Settings.System.ACCELEROMETER_ROTATION, 0) == 1 }) 1 else 0) }
             TaskKind.TIMEOUT -> { canWrite(c); Settings.System.putInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, a[0].toInt().coerceIn(5, 86400) * 1000) }
             TaskKind.APP -> c.go(c.packageManager.getLaunchIntentForPackage(a[0]) ?: throw IllegalStateException("no está instalada"))
-            TaskKind.KILL -> if (withContext(Dispatchers.IO) { Shell.hasRoot() }) root("am force-stop ${Shell.quote(a[0])}") else c.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(a[0])
+            TaskKind.KILL -> if (withContext(Dispatchers.IO) { Priv.privileged() }) root("am force-stop ${Shell.quote(a[0])}") else c.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(a[0])
             TaskKind.URL -> c.go(Intent(Intent.ACTION_VIEW, Uri.parse(a[0])))
             TaskKind.MAP -> c.go(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a[0]))))
             TaskKind.CALL -> c.go(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", a[0], null)))

@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.frtune.toolkit.nfc.Tasks
 import com.frtune.toolkit.ui.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.frtune.toolkit.priv.PrivLevel
+import com.frtune.toolkit.priv.Priv
 import kotlinx.coroutines.delay
 import java.io.File
 import java.net.InetAddress
@@ -53,12 +56,12 @@ fun DeviceScreen() {
 
 @Composable
 fun ProcessScreen() {
-    val c = LocalContext(); val job = rememberJob(); val rooted by produceState(false) { value = io { Shell.hasRoot() } }
+    val c = LocalContext(); val job = rememberJob(); val lvl by Priv.level.collectAsStateWithLifecycle(); val rooted = lvl != PrivLevel.NONE
     var kill by remember { mutableStateOf<SystemInfo.Proc?>(null) }
     val l by produceState<List<SystemInfo.Proc>?>(null, rooted) { while (true) { value = io { SystemInfo.processes(rooted) }; delay(3000) } }
-    kill?.let { p -> Confirm("Terminar proceso", "${p.name} (PID ${p.pid})", "Terminar", { kill = null }) { job.run("Terminando…") { val r = io { val cmd = "kill -9 ${p.pid}"; if (rooted) Shell.root(cmd) else Shell.run(cmd) }; if (!r.ok) c.toast(r.out) } } }
+    kill?.let { p -> Confirm("Terminar proceso", "${p.name} (PID ${p.pid})", "Terminar", { kill = null }) { job.run("Terminando…") { val r = io { val cmd = "kill -9 ${p.pid}"; if (rooted) Priv.exec(cmd) else Shell.run(cmd) }; if (!r.ok) c.toast(r.out) } } }
     Screen("Procesos") {
-        if (!rooted) Text("Sin root, Android sólo muestra los procesos de FrTune. Para ver el consumo de otras apps usa «Batería y datos».", Modifier.padding(16.dp), color = Ash)
+        if (!rooted) Text("Sin ADB ni root, Android sólo muestra los procesos de FrTune. Actívalo en «Acceso».", Modifier.padding(16.dp), color = Ash)
         if (l == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f)) { items(l.orEmpty(), { it.pid }) { p -> Item(p.name.substringBefore(' '), "PID ${p.pid} · ${p.user} · ${p.mem}", trailing = { Text("%.1f %%".format(p.cpu), color = if (p.cpu > 20) Hot else Bone) }) { kill = p } } }
     }
@@ -130,11 +133,11 @@ fun TerminalScreen() {
 fun LogScreen() {
     val c = LocalContext(); val job = rememberJob(); var q by remember { mutableStateOf("") }; var lv by remember { mutableStateOf("V") }; var tick by remember { mutableIntStateOf(0) }
     val full by onResumeValue { c.checkSelfPermission(android.Manifest.permission.READ_LOGS) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-    val rooted by produceState(false) { value = io { Shell.hasRoot() } }
-    val l by produceState(emptyList<String>(), lv, tick, rooted, full) { val cmd = "logcat -d -v time -t 3000 *:$lv"; value = io { (if (rooted && !full) Shell.root(cmd) else Shell.run(cmd)).out.lines().asReversed() } }
+    val lvl by Priv.level.collectAsStateWithLifecycle(); val rooted = lvl != PrivLevel.NONE
+    val l by produceState(emptyList<String>(), lv, tick, rooted, full) { val cmd = "logcat -d -v time -t 3000 *:$lv"; value = io { (if (rooted && !full) Priv.exec(cmd) else Shell.run(cmd)).out.lines().asReversed() } }
     val shown = remember(l, q) { if (q.isBlank()) l else l.filter { it.contains(q, true) } }; val cmd = "adb shell pm grant ${c.packageName} android.permission.READ_LOGS"
     Screen("Registro del sistema", actions = { IconButton({ tick++ }) { Icon(Icons.Default.Refresh, "Actualizar") }; IconButton({ job.run("Exportando…") { val f = File(shareDir(), "logcat.txt"); io { f.writeText(shown.asReversed().joinToString("\n")) }; c.share(f, "text/plain") } }) { Icon(Icons.Default.Share, "Compartir") } }) {
-        if (!full && !rooted) Item("Sólo se ve el registro de FrTune", "Para ver todas las apps ejecuta desde un PC (pulsa para copiar):\n$cmd", Icons.Default.Info) { c.copy(cmd) }
+        if (!full) { if (rooted) Item("Ver el registro de todas las apps", "Pulsa para que FrTune se conceda READ_LOGS sin PC", Icons.Default.Info) { job.run("Concediendo…") { val r = io { Priv.grantSelf("android.permission.READ_LOGS") }; c.toast(if (r.ok) "Concedido, vuelve a entrar" else r.out.take(120)); tick++ } } else Item("Sólo se ve el registro de FrTune", "Actívalo en «Acceso», o desde un PC (pulsa para copiar):\n$cmd", Icons.Default.Info) { c.copy(cmd) } }
         Field(q, { q = it }, "Filtrar", Modifier.fillMaxWidth().padding(16.dp, 4.dp))
         Chips(listOf("V", "I", "W", "E"), lv, { mapOf("V" to "Todo", "I" to "Información", "W" to "Avisos", "E" to "Errores")[it]!! }, Modifier.padding(16.dp, 4.dp)) { lv = it }
         SelectionContainer(Modifier.weight(1f)) { LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { items(shown.size) { i -> val s = shown[i]; Text(s, color = when { s.contains(" E/") || s.contains(" F/") -> Bad; s.contains(" W/") -> Amber; else -> Bone }, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) } } }
@@ -143,18 +146,17 @@ fun LogScreen() {
 
 @Composable
 fun TweaksScreen() {
-    val c = LocalContext(); val job = rememberJob(); val rooted by produceState<Boolean?>(null) { value = io { Shell.hasRoot() } }
+    val c = LocalContext(); val job = rememberJob(); val lvl by Priv.level.collectAsStateWithLifecycle(); val rooted = lvl != PrivLevel.NONE
     var gov by remember { mutableStateOf("") }; var govs by remember { mutableStateOf(emptyList<String>()) }; var swap by remember { mutableStateOf("") }; var anim by remember { mutableStateOf("") }; var tick by remember { mutableIntStateOf(0) }; var ask by remember { mutableStateOf<Pair<String, String>?>(null) }
-    LaunchedEffect(rooted, tick) { if (rooted == true) io {
-        val r = Shell.root("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors; cat /proc/sys/vm/swappiness; settings get global window_animation_scale").out.lines()
+    LaunchedEffect(rooted, tick) { if (rooted) io {
+        val r = Priv.exec("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors; cat /proc/sys/vm/swappiness; settings get global window_animation_scale").out.lines()
         gov = r.getOrElse(0) { "" }; govs = r.getOrElse(1) { "" }.split(' ').filter { Regex("[a-z0-9_]+").matches(it) }; swap = r.getOrElse(2) { "" }; anim = r.getOrElse(3) { "" }
     } }
-    fun run(cmd: String) = job.run("Aplicando…") { val r = io { Shell.root(cmd) }; c.toast(if (r.ok) "Aplicado" else r.out.take(200)); tick++ }
+    fun run(cmd: String) = job.run("Aplicando…") { val r = io { Priv.exec(cmd) }; c.toast(if (r.ok) "Aplicado" else r.out.take(200)); tick++ }
     ask?.let { (t, cmd) -> Confirm(t, "El teléfono se reiniciará ahora.", "Reiniciar", { ask = null }) { run(cmd) } }
     Screen("Ajustes root") {
-        when (rooted) {
-            null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            false -> Empty("Hace falta root", "Estas opciones cambian parámetros del núcleo. FrTune no encontró acceso root en este teléfono; el resto de la app funciona sin él.")
+        when {
+            !rooted -> Empty("Hace falta ADB o root", "Estas opciones cambian parámetros del sistema. Actívalo en «Acceso»; el resto de la app funciona sin ello. Algunos ajustes del núcleo solo responden con root.")
             else -> Scrolling {
                 Panel("Gobernador de CPU") { Chips(govs, gov, { it }) { g -> run("for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo $g > \$f; done") }; Text("Vuelve a su valor al reiniciar.", color = Ash) }
                 Panel("Memoria") { KeyValue("Swappiness", swap); Chips(listOf("10", "60", "100"), swap, { it }) { run("echo $it > /proc/sys/vm/swappiness") }; OutlinedButton({ run("sync; echo 3 > /proc/sys/vm/drop_caches") }) { Text("Vaciar caché de disco") } }

@@ -76,6 +76,20 @@ object Mock {
     val current = MutableStateFlow<Geo?>(null)
     @Volatile var route: List<Geo> = emptyList()
     fun params() = Params(altitude.toDouble(), accuracy, speed, jitter, loop, joystick)
+
+    /** ¿Está FrTune elegida como «aplicación de ubicación de prueba»? Se comprueba intentando
+     * registrar un proveedor: si el sistema lo permite, está autorizada. */
+    fun authorized(c: Context): Boolean {
+        val lm = c.getSystemService(LocationManager::class.java) ?: return false
+        val p = LocationManager.GPS_PROVIDER
+        return try {
+            lm.addTestProvider(p, false, false, false, false, true, true, true, Criteria.POWER_LOW, Criteria.ACCURACY_FINE)
+            runCatching { lm.removeTestProvider(p) }
+            true
+        } catch (e: SecurityException) { false }     // no está seleccionada
+        catch (e: IllegalArgumentException) { true } // ya añadido (el servicio está activo): autorizada
+        catch (e: Exception) { false }
+    }
 }
 
 class MockService : Service() {

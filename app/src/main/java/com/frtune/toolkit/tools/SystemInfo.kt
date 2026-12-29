@@ -1,5 +1,8 @@
 package com.frtune.toolkit.tools
 
+import com.frtune.toolkit.priv.Priv
+import com.frtune.toolkit.priv.PrivLevel
+
 import android.app.ActivityManager
 import android.content.Context
 import android.hardware.Sensor
@@ -46,7 +49,7 @@ object SystemInfo {
     /** Con root se ven todos los procesos; sin él Android sólo muestra los propios. */
     fun processes(root: Boolean): List<Proc> {
         val cmd = "top -b -n 1 -m 80 -o PID,USER,%CPU,RES,ARGS"
-        val out = (if (root) Shell.root(cmd) else Shell.run(cmd)).out.lines()
+        val out = (if (root) Priv.exec(cmd) else Shell.run(cmd)).out.lines()
         val i = out.indexOfFirst { it.contains("PID") && it.contains("USER") }
         return out.drop(i + 1).mapNotNull { l -> val p = l.trim().split(Regex("\\s+"), 5); if (p.size < 5) null else Proc(p[0].toIntOrNull() ?: return@mapNotNull null, p[1], p[2].toFloatOrNull() ?: 0f, p[3], p[4]) }.filter { !it.name.startsWith("top -b") }
     }
