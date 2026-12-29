@@ -18,6 +18,7 @@ val releaseStore = signingValue("FRTUNE_KEYSTORE_FILE")
 android {
     namespace = "com.frtune.toolkit"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.frtune.toolkit"
@@ -25,6 +26,8 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("FRTUNE_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("FRTUNE_VERSION_NAME") ?: "1.0.0"
+        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
@@ -58,6 +61,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true; aidl = true }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     packaging.resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/**", "META-INF/*.md")
     // dexlib2, baksmali y smali traen cada uno un *.properties con el mismo nombre.
     packaging.resources.pickFirsts += setOf("baksmali.properties", "smali.properties", "dexlib2.properties", "META-INF/services/**")

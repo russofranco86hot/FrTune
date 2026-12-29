@@ -11,3 +11,7 @@ captures/
 *.p12
 # Aplicaciones de referencia de terceros
 *.apk
+
+# Native build intermediates
+/app/.cxx/
+.cxx/
