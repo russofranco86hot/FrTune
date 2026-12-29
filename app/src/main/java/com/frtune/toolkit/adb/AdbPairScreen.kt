@@ -15,13 +15,14 @@ import com.frtune.toolkit.ui.*
 @Composable
 fun AdbPairScreen() {
     val c = LocalContext(); val job = rememberJob()
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("") }
+    var host by remember { mutableStateOf(AdbPrefs.host(c)) }
+    var port by remember { mutableStateOf(AdbPrefs.pairPort(c)) }
     var code by remember { mutableStateOf("") }
     val log = remember { mutableStateListOf<String>() }
 
     Screen("Emparejar ADB (sin Shizuku)") {
         Scrolling {
+            DiscoverPanel(AdbDiscovery.PAIRING) { h, p -> host = h; port = p.toString() }
             Panel("Dispositivo objetivo") {
                 Text("En el otro dispositivo: Opciones de desarrollador → Depuración inalámbrica → «Vincular dispositivo con código de vinculación». Copia aquí la IP, el puerto y el código.", color = Ash)
                 Field(host, { host = it }, "IP (p. ej. 192.168.1.50)")
@@ -33,6 +34,7 @@ fun AdbPairScreen() {
                     val p = port.toIntOrNull()
                     if (host.isBlank() || p == null || code.length != 6) { c.toast("Completa IP, puerto y código"); return@Button }
                     log.clear(); log += "Emparejando con $host:$p…"
+                    AdbPrefs.saveHost(c, host.trim()); AdbPrefs.savePairPort(c, port)
                     job.run("Emparejando…") {
                         val r = io { AdbPairing.pair(host.trim(), p, code) }
                         if (r.ok) { log += "✓ Emparejado. Dispositivo: ${r.deviceGuid ?: "(sin GUID)"}"

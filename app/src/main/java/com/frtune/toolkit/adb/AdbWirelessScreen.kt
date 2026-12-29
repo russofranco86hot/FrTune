@@ -17,20 +17,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import android.content.Context
 import com.frtune.toolkit.ui.*
 
 /**
  * Consola del shell ADB inalámbrico. Requiere haber emparejado antes (pantalla «Emparejar ADB»).
  * Aquí se usa el PUERTO DE DEPURACIÓN (el de la pantalla principal de Depuración inalámbrica,
- * distinto del de vinculación). Dos modos: comando único y terminal interactivo (shell v2, PTY).
+ * distinto del de vinculación). Dos modos: comando único (con autocompletado) y terminal
+ * interactivo (shell v2, PTY). Sin Shizuku ni root.
  */
 @Composable
 fun AdbWirelessScreen() {
-    val job = rememberJob()
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("") }
+    val c = LocalContext(); val job = rememberJob()
+    var host by remember { mutableStateOf(AdbPrefs.host(c)) }
+    var port by remember { mutableStateOf(AdbPrefs.connPort(c)) }
     var conn by remember { mutableStateOf<AdbConnection?>(null) }
     var interactive by remember { mutableStateOf(false) }
+    val binaries = remember { mutableStateListOf<String>() }
     val log = remember { mutableStateListOf<String>() }
 
     DisposableEffect(Unit) { onDispose { conn?.close() } }
@@ -44,17 +47,22 @@ fun AdbWirelessScreen() {
         when {
             cn == null -> ConnectForm(host, { host = it }, port, { port = it }, log) { h, p ->
                 log.clear(); log += "Conectando a $h:$p…"
+                AdbPrefs.saveHost(c, h); AdbPrefs.saveConnPort(c, p.toString())
                 job.run("Conectando…") {
-                    val c = AdbConnection(h, p)
-                    val ok = io { runCatching { c.connect(); c }.getOrElse { log += "✗ ${it.message}"; null } }
-                    if (ok != null) { conn = ok; log += "✓ Conectado: ${ok.banner.take(120)}" }
+                    val conn2 = AdbConnection(h, p)
+                    val ok = io { runCatching { conn2.connect(); conn2 }.getOrElse { log += "✗ ${it.message}"; null } }
+                    if (ok != null) {
+                        conn = ok; log += "✓ Conectado: ${ok.banner.take(120)}"
+                        val bins = io { runCatching { AdbCommands.parseBinaries(ok.shell("ls /system/bin /system/xbin /vendor/bin 2>/dev/null")) }.getOrDefault(emptyList()) }
+                        binaries.clear(); binaries.addAll(bins)
+                    }
                 }
             }
             interactive -> Terminal(cn) { interactive = false }
             else -> {
                 Column(Modifier.weight(1f)) {
                     Button({ interactive = true }, Modifier.fillMaxWidth().padding(16.dp, 8.dp)) { Text("Abrir terminal interactivo (shell v2)") }
-                    OneShotConsole(cn, job)
+                    OneShotConsole(cn, job, c, binaries)
                 }
             }
         }
@@ -67,6 +75,7 @@ private fun ColumnScope.ConnectForm(
     log: List<String>, onConnect: (String, Int) -> Unit,
 ) {
     Scrolling {
+        DiscoverPanel(AdbDiscovery.CONNECT) { h, p -> onHost(h); onPort(p.toString()) }
         Panel("Conectar") {
             Text("Empareja primero en «Emparejar ADB». Luego usa la IP y el PUERTO DE DEPURACIÓN que muestra la pantalla principal de Depuración inalámbrica (no el de vinculación).", color = Ash)
             Field(host, onHost, "IP (p. ej. 192.168.1.50)")
@@ -82,24 +91,35 @@ private fun ColumnScope.ConnectForm(
 }
 
 @Composable
-private fun ColumnScope.OneShotConsole(cn: AdbConnection, job: Job) {
+private fun ColumnScope.OneShotConsole(cn: AdbConnection, job: Job, ctx: Context, binaries: List<String>) {
     var cmd by remember { mutableStateOf("") }
     val out = remember { mutableStateListOf<String>() }
+    val history = remember { mutableStateListOf<String>().apply { addAll(AdbPrefs.history(ctx)) } }
     val st = rememberLazyListState()
     LaunchedEffect(out.size) { if (out.isNotEmpty()) st.scrollToItem(out.lastIndex) }
+
+    fun run(x: String) {
+        if (x.isBlank()) return
+        cmd = ""; out += "$ $x"
+        AdbPrefs.pushHistory(ctx, x); history.remove(x); history.add(x)
+        job.run("Ejecutando…") {
+            val r = io { runCatching { cn.shell(x) }.getOrElse { "error: ${it.message}" } }
+            r.trimEnd().takeIf { it.isNotEmpty() }?.lines()?.let { out += it }
+        }
+    }
+
     SelectionContainer(Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), st) { items(out.size) { Mono(out[it]) } }
     }
+    val suggestions = remember(cmd, binaries.size, history.size) {
+        AdbCommands.complete(cmd, binaries, history).filter { it != cmd }
+    }
+    if (suggestions.isNotEmpty()) {
+        Chips(suggestions, null, { it }, Modifier.padding(horizontal = 12.dp)) { cmd = it }
+    }
     Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Field(cmd, { cmd = it }, "Comando (p. ej. getprop ro.product.model)", Modifier.weight(1f))
-        IconButton({
-            val x = cmd; if (x.isBlank()) return@IconButton
-            cmd = ""; out += "$ $x"
-            job.run("Ejecutando…") {
-                val r = io { runCatching { cn.shell(x) }.getOrElse { "error: ${it.message}" } }
-                r.trimEnd().takeIf { it.isNotEmpty() }?.lines()?.let { out += it }
-            }
-        }, enabled = cmd.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Ejecutar") }
+        IconButton({ run(cmd) }, enabled = cmd.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Ejecutar") }
     }
 }
 
@@ -135,8 +155,6 @@ private fun ColumnScope.Terminal(cn: AdbConnection, onExit: () -> Unit) {
     }
     Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Field(line, { line = it }, "Entrada (se envía con Enter)", Modifier.weight(1f))
-        IconButton({
-            session?.stdin((line + "\n").toByteArray()); line = ""
-        }) { Icon(Icons.AutoMirrored.Filled.Send, "Enviar") }
+        IconButton({ session?.stdin((line + "\n").toByteArray()); line = "" }) { Icon(Icons.AutoMirrored.Filled.Send, "Enviar") }
     }
 }
