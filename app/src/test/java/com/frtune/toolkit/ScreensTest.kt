@@ -24,6 +24,6 @@ class ScreensTest(private val route: String) {
 
     companion object {
         @JvmStatic @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun routes() = listOf("home", "capture", "conn/1", "usage/0", "usage/1", "usage/2", "nfc", "gps", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "priv", "adb", "web", "apkx", "apps", "app/com.frtune.toolkit", "files")
+        fun routes() = listOf("home", "capture", "conn/1", "usage/0", "usage/1", "usage/2", "nfc", "gps", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "priv", "adb", "web", "apkx", "pentest", "apps", "app/com.frtune.toolkit", "files")
     }
 }

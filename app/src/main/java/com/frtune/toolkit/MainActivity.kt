@@ -49,6 +49,7 @@ import com.frtune.toolkit.priv.AccesoScreen
 import com.frtune.toolkit.priv.AdbConsoleScreen
 import com.frtune.toolkit.web.DevToolsScreen
 import com.frtune.toolkit.apk.ApkScreen
+import com.frtune.toolkit.pentest.PentestScreen
 import com.frtune.toolkit.ui.*
 import com.frtune.toolkit.usage.UsageScreen
 
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) = try { super.startActivityForResult(intent, requestCode, options) } catch (e: android.content.ActivityNotFoundException) { toast("Este teléfono no tiene un selector para esta acción") }
 
-    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx") }
+    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest") }
 }
 
 @Composable
@@ -96,6 +97,7 @@ fun Root(target: String? = null, onHandled: () -> Unit = {}) {
             composable("qr") { QrScreen() }
             composable("web") { DevToolsScreen() }
             composable("apkx") { ApkScreen() }
+            composable("pentest") { PentestScreen() }
             composable("monitor") { MonitorScreen() }
             composable("device") { DeviceScreen() }
             composable("process") { ProcessScreen() }
@@ -123,6 +125,7 @@ private val MAIN = listOf(
     Entry("Códigos QR", "Crear con estilo y leer", Icons.Default.QrCode2, "qr"),
     Entry("DevTools web", "Navegar, inspeccionar, consola y red", Icons.Default.Public, "web"),
     Entry("Inspector de APK", "Permisos, firma, contenido y clases (smali)", Icons.Default.Science, "apkx"),
+    Entry("Pentest · Kali & Frida", "Kali rootless, Frida/Objection y unpinning", Icons.Default.Security, "pentest"),
 )
 private val SYSTEM = listOf(
     Entry("Monitor", "", Icons.Default.Speed, "monitor"), Entry("Aplicaciones", "", Icons.Default.Apps, "apps"), Entry("Archivos", "", Icons.Default.Folder, "files"),
