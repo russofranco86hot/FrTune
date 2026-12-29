@@ -54,7 +54,8 @@ android {
     packaging.resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/**", "META-INF/*.md")
     testOptions.unitTests {
         isIncludeAndroidResources = true
-        all { it.maxHeapSize = "2g"; it.systemProperty("frtune.shots", rootProject.file("build/shots").path) }
+        // Robolectric descarga Android por su cuenta; Maven Central limita esas peticiones en CI, su espejo en Google no.
+        all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2"); it.maxHeapSize = "2g"; it.systemProperty("frtune.shots", rootProject.file("build/shots").path) }
     }
     lint { abortOnError = true; checkReleaseBuilds = false }
 }
