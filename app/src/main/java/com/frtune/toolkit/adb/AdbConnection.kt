@@ -31,6 +31,7 @@ class AdbConnection(private val host: String, private val port: Int) {
     private var out: OutputStream? = null
     private var negotiated = false
     private var localId = 0
+    private var peerMaxData = 0
     private val writeLock = Any()
     var banner: String = ""; private set
 
@@ -56,7 +57,108 @@ class AdbConnection(private val host: String, private val port: Int) {
         }
         if (m.cmd != A_CNXN) error("Respuesta inesperada del dispositivo (0x%08x); ¿emparejado?".format(m.cmd))
         negotiated = true
+        peerMaxData = m.arg1
         banner = String(m.payload, Charsets.US_ASCII)
+    }
+
+    private fun chunkSize(): Int = peerMaxData.takeIf { it in 4096..(1 shl 20) }?.coerceAtMost(256 * 1024) ?: 65536
+
+    /** Recoge toda la salida binaria de un servicio `exec:` sin stdin (p. ej. `screencap -p`). */
+    fun execCollect(service: String): ByteArray {
+        val lid = ++localId
+        write(A_OPEN, lid, 0, service.toByteArray() + 0)
+        val buf = java.io.ByteArrayOutputStream()
+        val old = runCatching { active?.soTimeout ?: 0 }.getOrDefault(0)
+        runCatching { active?.soTimeout = 0 }
+        try {
+            while (true) {
+                val m = read()
+                when (m.cmd) {
+                    A_WRTE -> { buf.write(m.payload); write(A_OKAY, lid, m.arg0, ByteArray(0)) }
+                    A_CLSE -> { write(A_CLSE, lid, m.arg0, ByteArray(0)); break }
+                    A_OKAY -> {}
+                    else -> break
+                }
+            }
+        } finally { runCatching { active?.soTimeout = old } }
+        return buf.toByteArray()
+    }
+
+    /** Lee mensajes hasta un OKAY de nuestra stream, acumulando stdout; devuelve el id remoto o -1 si cerró. */
+    private fun pumpUntilOkay(lid: Int, sb: StringBuilder): Int {
+        while (true) {
+            val m = read()
+            when (m.cmd) {
+                A_OKAY -> return m.arg0
+                A_WRTE -> { sb.append(String(m.payload, Charsets.UTF_8)); write(A_OKAY, lid, m.arg0, ByteArray(0)) }
+                A_CLSE -> { runCatching { write(A_CLSE, lid, m.arg0, ByteArray(0)) }; return -1 }
+                else -> return -1
+            }
+        }
+    }
+
+    /** `exec:` con stdin en streaming y control de flujo (p. ej. `cmd package install -S <size>`). Devuelve stdout. */
+    fun execStream(service: String, data: java.io.InputStream, size: Long, onProgress: (Long) -> Unit = {}): String {
+        val lid = ++localId
+        write(A_OPEN, lid, 0, service.toByteArray() + 0)
+        val sb = StringBuilder()
+        val old = runCatching { active?.soTimeout ?: 0 }.getOrDefault(0)
+        runCatching { active?.soTimeout = 0 }
+        try {
+            var remote = pumpUntilOkay(lid, sb)            // listo para recibir
+            if (remote < 0) return sb.toString()
+            val chunk = ByteArray(chunkSize())
+            var sent = 0L
+            while (sent < size) {
+                val n = data.read(chunk)
+                if (n <= 0) break
+                write(A_WRTE, lid, remote, if (n == chunk.size) chunk else chunk.copyOf(n))
+                sent += n; onProgress(sent)
+                if (pumpUntilOkay(lid, sb) < 0) return sb.toString()
+            }
+            while (true) {                                  // resultado + cierre
+                val m = read()
+                when (m.cmd) {
+                    A_WRTE -> { sb.append(String(m.payload, Charsets.UTF_8)); write(A_OKAY, lid, m.arg0, ByteArray(0)) }
+                    A_CLSE -> { runCatching { write(A_CLSE, lid, m.arg0, ByteArray(0)) }; break }
+                    A_OKAY -> {}
+                    else -> break
+                }
+            }
+        } finally { runCatching { active?.soTimeout = old } }
+        return sb.toString()
+    }
+
+    /** Abre un servicio en streaming crudo (p. ej. `shell:logcat`): entrega bytes por [onData] hasta el cierre. */
+    fun openRaw(service: String, onData: (ByteArray) -> Unit, onClose: () -> Unit): RawStream {
+        val lid = ++localId
+        write(A_OPEN, lid, 0, service.toByteArray() + 0)
+        runCatching { active?.soTimeout = 800 }
+        val s = RawStream(lid, onData, onClose); s.start(); return s
+    }
+
+    inner class RawStream(private val lid: Int, private val onData: (ByteArray) -> Unit, private val onClose: () -> Unit) {
+        private var remote = 0
+        @Volatile private var done = false
+        private var th: Thread? = null
+        fun start() {
+            th = Thread {
+                try {
+                    while (!done) {
+                        val m = try { read() } catch (_: java.net.SocketTimeoutException) { continue }
+                        when (m.cmd) {
+                            A_OKAY -> if (remote == 0) remote = m.arg0
+                            A_WRTE -> { if (remote == 0) remote = m.arg0; onData(m.payload); write(A_OKAY, lid, m.arg0, ByteArray(0)) }
+                            A_CLSE -> { runCatching { write(A_CLSE, lid, m.arg0, ByteArray(0)) }; finish(); break }
+                            else -> {}
+                        }
+                    }
+                } catch (_: Throwable) { finish() }
+            }.apply { isDaemon = true; start() }
+        }
+        private fun finish() { if (!done) { done = true; onClose() } }
+        fun stdin(bytes: ByteArray) { if (!done) runCatching { write(A_WRTE, lid, remote, bytes) } }
+        fun close() { done = true; runCatching { write(A_CLSE, lid, remote, ByteArray(0)) }; runCatching { th?.join(1500) } }
     }
 
     /** Ejecuta un comando por el servicio `shell:` (legado) y devuelve su salida combinada. */
@@ -84,7 +186,7 @@ class AdbConnection(private val host: String, private val port: Int) {
         val lid = ++localId
         val svc = "shell,v2,pty,TERM=xterm-256color:" + (command ?: "")
         write(A_OPEN, lid, 0, svc.toByteArray() + 0)
-        runCatching { active?.soTimeout = 0 }
+        runCatching { active?.soTimeout = 800 }
         val s = ShellV2(lid, onData, onExit)
         s.start()
         return s
@@ -94,12 +196,13 @@ class AdbConnection(private val host: String, private val port: Int) {
         private var remoteId = 0
         @Volatile private var done = false
         private var acc = ByteArray(0)
+        private var th: Thread? = null
 
         fun start() {
-            Thread {
+            th = Thread {
                 try {
                     while (!done) {
-                        val m = read()
+                        val m = try { read() } catch (_: java.net.SocketTimeoutException) { continue }
                         when (m.cmd) {
                             A_OKAY -> if (remoteId == 0) remoteId = m.arg0
                             A_WRTE -> { if (remoteId == 0) remoteId = m.arg0; write(A_OKAY, lid, m.arg0, ByteArray(0)); feed(m.payload) }
@@ -108,7 +211,7 @@ class AdbConnection(private val host: String, private val port: Int) {
                         }
                     }
                 } catch (_: Throwable) { finish(-1) }
-            }.apply { isDaemon = true }.start()
+            }.apply { isDaemon = true; start() }
         }
 
         private val parser = ShellV2Codec.Parser()
@@ -125,7 +228,7 @@ class AdbConnection(private val host: String, private val port: Int) {
         fun stdin(bytes: ByteArray) { if (!done) runCatching { write(A_WRTE, lid, remoteId, ShellV2Codec.pack(ID_STDIN, bytes)) } }
         fun resize(rows: Int, cols: Int) { if (!done) runCatching { write(A_WRTE, lid, remoteId, ShellV2Codec.pack(ID_WINDOW, ("${rows}x$cols,0x0").toByteArray() + 0)) } }
         fun closeStdin() { if (!done) runCatching { write(A_WRTE, lid, remoteId, ShellV2Codec.pack(ID_CLOSE_STDIN, ByteArray(0))) } }
-        fun close() { if (!done) { done = true; runCatching { write(A_CLSE, lid, remoteId, ByteArray(0)) } } }
+        fun close() { done = true; runCatching { write(A_CLSE, lid, remoteId, ByteArray(0)) }; runCatching { th?.join(1500) } }
     }
 
     fun close() { runCatching { sock?.close() } }
