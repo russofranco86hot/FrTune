@@ -15,6 +15,7 @@ class Conn(
     val id: Long, val proto: Int, val src: String, val srcPort: Int, val dst: String, val dstPort: Int, val uid: Int, val start: Long,
 ) {
     @Volatile var host: String? = null
+    @Volatile var mitm = false           // redirigida al proxy de descifrado: el payload lo escribe el proxy en claro
     @Volatile var app: String = ""       // clave de aplicación (paquete)
     @Volatile var l7: String = if (proto == PROTO_TCP) "TCP" else "UDP"
     @Volatile var info: String? = null   // URL o consulta DNS

@@ -55,7 +55,9 @@ android {
     testOptions.unitTests {
         isIncludeAndroidResources = true
         // Robolectric descarga Android por su cuenta; Maven Central limita esas peticiones en CI, su espejo en Google no.
-        all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2"); it.maxHeapSize = "2g"; it.systemProperty("frtune.shots", rootProject.file("build/shots").path) }
+        all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2"); it.maxHeapSize = "2g"; it.systemProperty("frtune.shots", rootProject.file("build/shots").path)
+            // Conscrypt (vía Robolectric) reflexiona en clases del JDK que el sistema de módulos cierra por defecto.
+            it.jvmArgs("--add-opens=java.base/java.net=ALL-UNNAMED", "--add-opens=java.base/sun.security.x509=ALL-UNNAMED") }
     }
     lint { abortOnError = true; checkReleaseBuilds = false }
 }

@@ -143,12 +143,17 @@ private fun ColumnScope.Firewall() {
 
 @Composable
 private fun ColumnScope.CaptureOptions(running: Boolean) {
+    val c = LocalContext()
     var payload by remember { mutableStateOf(Rules.payload) }
     var pcap by remember { mutableStateOf(Rules.pcap) }
     var quic by remember { mutableStateOf(Rules.blockQuic) }
     var targets by remember { mutableStateOf(Rules.targets) }
     var pick by remember { mutableStateOf(false) }
+    var decrypt by remember { mutableStateOf(Rules.decrypt) }
+    var decApps by remember { mutableStateOf(Rules.decryptApps) }
+    var pickDec by remember { mutableStateOf(false) }
     if (pick) AppPicker(targets, { pick = false }) { targets = it; Rules.targets = it }
+    if (pickDec) AppPicker(decApps, { pickDec = false }) { decApps = it; Rules.decryptApps = it }
     Scrolling {
         Spacer(Modifier.height(4.dp))
         if (running) Text("Los cambios se aplican en la próxima captura.", color = Amber)
@@ -160,7 +165,17 @@ private fun ColumnScope.CaptureOptions(running: Boolean) {
             SwitchRow("Volcado PCAP", pcap, "Graba todos los paquetes en un archivo para Wireshark") { pcap = it; Rules.pcap = it }
             SwitchRow("Bloquear QUIC", quic, "Obliga a navegadores y apps a usar TLS sobre TCP, donde se ve el dominio") { quic = it; Rules.blockQuic = it }
         }
-        Panel("Alcance") { Text("El tráfico HTTP se ve completo. En HTTPS y QUIC el contenido viaja cifrado: se muestran app, dominio, tamaño, tiempos y los bytes cifrados. ICMP (ping) no pasa por la captura.", color = Ash) }
+        Panel("Descifrar HTTPS") {
+            SwitchRow("Descifrar HTTPS", decrypt, "Intercepta el TLS con una CA propia para ver el contenido en claro") { decrypt = it; Rules.decrypt = it }
+            if (decrypt) {
+                Item("Instalar la CA de FrTune", "Imprescindible: sin ella las apps rechazan la interceptación", Icons.Default.Https) {
+                    runCatching { c.startActivity(MitmCerts.installIntent()) }.onFailure { c.toast("No se pudo abrir el instalador: ${it.message}") }
+                }
+                Item(if (decApps.isEmpty()) "Descifrar todas las apps capturadas" else "${decApps.size} apps a descifrar", decApps.take(4).joinToString { Apps.label(it) }.ifEmpty { "Elige qué apps descifrar y deja fuera las que usan pinning" }, Icons.Default.FilterAlt) { pickDec = true }
+                Text("Solo funciona en apps que confíen en certificados de usuario y sin pinning. Para desanclar apps con pinning llegará el bloque de Kali + Frida/Objection. Úsalo solo en tus dispositivos y apps o en pruebas autorizadas.", color = Ash)
+            }
+        }
+        Panel("Alcance") { Text("El tráfico HTTP se ve completo. En HTTPS sin descifrar y en QUIC el contenido viaja cifrado: se muestran app, dominio, tamaño, tiempos y los bytes cifrados. ICMP (ping) no pasa por la captura.", color = Ash) }
     }
 }
 

@@ -4,7 +4,7 @@ Toolkit avanzado para Android 8 o superior. Todo se procesa en el teléfono, sin
 
 | Módulo | Qué hace |
 | --- | --- |
-| **Monitor de red** | Conexiones por app en tiempo real mediante VPN local (sin root), dominio por SNI/DNS/HTTP, peticiones y respuestas HTTP, datos sin procesar en hexadecimal o texto, volcado PCAP, exportación CSV y cortafuegos por app y dominio |
+| **Monitor de red** | Conexiones por app en tiempo real mediante VPN local (sin root), dominio por SNI/DNS/HTTP, peticiones y respuestas HTTP, datos sin procesar en hexadecimal o texto, volcado PCAP, exportación CSV y cortafuegos por app y dominio, y descifrado de HTTPS con CA propia por app |
 | **Batería y datos** | Consumo por app en datos móviles y Wi‑Fi (hoy, 7 y 30 días), actividad de batería por app, corriente, temperatura y capacidad |
 | **NFC** | Lectura de NFC‑A/B/F/V, volcado de memoria, 13 tipos de registro, 42 tareas y condiciones, copia, borrado, contraseña NTAG21x, bloqueo y comandos directos |
 | **Ubicación simulada** | Punto fijo, rutas con velocidad, mando flotante, botón de ubicación real, altitud, precisión, variación, favoritos y recientes; detecta y guía la autorización como app de ubicación de prueba |
@@ -31,7 +31,7 @@ Con **Shizuku** o root, FrTune se concede estos permisos sola desde la pantalla 
 
 ## Límites conocidos
 
-- El contenido de HTTPS y QUIC está cifrado y no se descifra: se ven app, dominio, tamaño y tiempos.
+- El contenido de HTTPS puede descifrarse activando «Descifrar HTTPS» e instalando la CA de FrTune (Opciones de captura); funciona en apps que confíen en certificados de usuario y sin *pinning*. Sin descifrar, y en QUIC, se ven app, dominio, tamaño y tiempos.
 - Sólo puede haber una VPN activa en Android, así que la captura no convive con otra VPN.
 - Desde Android 10 las apps no pueden encender o apagar el Wi‑Fi (ni el Bluetooth desde Android 12). Sin root, esas tareas abren el panel del sistema.
 - Las etiquetas RFID de 125 kHz no son compatibles con el hardware NFC de los teléfonos.

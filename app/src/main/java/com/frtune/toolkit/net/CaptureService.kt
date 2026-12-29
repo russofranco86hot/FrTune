@@ -43,6 +43,11 @@ object Rules {
     var payload: Boolean get() = p.getBoolean("cap.payload", true); set(v) { p.edit().putBoolean("cap.payload", v).apply() }
     var pcap: Boolean get() = p.getBoolean("cap.pcap", false); set(v) { p.edit().putBoolean("cap.pcap", v).apply() }
     var blockQuic: Boolean get() = p.getBoolean("cap.quic", false); set(v) { p.edit().putBoolean("cap.quic", v).apply() }
+    var decrypt: Boolean get() = p.getBoolean("cap.decrypt", false); set(v) { p.edit().putBoolean("cap.decrypt", v).apply() }
+    // Apps cuyo HTTPS se descifra; vacío = todas las capturadas. Así se dejan fuera las que usan pinning.
+    var decryptApps: Set<String>
+        get() = p.getStringSet("cap.decapps", emptySet())!!.toSet()
+        set(v) { p.edit().putStringSet("cap.decapps", v).apply() }
     val version = MutableStateFlow(0)
 
     fun load() { apps = p.getStringSet("fw.apps", emptySet())!!.toSet(); hosts = p.getStringSet("fw.hosts", emptySet())!!.toSet() }
@@ -123,6 +128,8 @@ class CaptureService : VpnService(), EngineHost {
     @Volatile override var pcap: PcapWriter? = null
     @Volatile override var keepPayload = true
     @Volatile private var blockQuic = false
+    @Volatile private var mitm: MitmProxy? = null
+    @Volatile private var decryptApps: Set<String> = emptySet()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { shutdown(); return START_NOT_STICKY }
@@ -135,6 +142,8 @@ class CaptureService : VpnService(), EngineHost {
     private fun begin() {
         Rules.load()
         keepPayload = Rules.payload; blockQuic = Rules.blockQuic
+        decryptApps = Rules.decryptApps
+        mitm = if (Rules.decrypt) runCatching { MitmProxy(protect = { protect(it) }).also { it.start() } }.getOrNull() else null
         val lp = cm.activeNetwork?.let { cm.getLinkProperties(it) }
         val b = Builder().setSession("FrTune").setMtu(MTU).addAddress("10.215.173.1", 30).addRoute("0.0.0.0", 0)
         val v6 = lp?.linkAddresses?.any { a -> (a.address as? Inet6Address)?.let { !it.isLinkLocalAddress && !it.isLoopbackAddress && it.address[0].toInt() and 0xFE != 0xFC } == true } == true
@@ -160,6 +169,7 @@ class CaptureService : VpnService(), EngineHost {
 
     private fun shutdown() {
         CaptureStore.running.value = false
+        runCatching { mitm?.stop() }; mitm = null
         engine?.stop(); engine = null
         runCatching { fd?.close() }; fd = null
         runCatching { pcap?.close() }; pcap = null
@@ -177,6 +187,16 @@ class CaptureService : VpnService(), EngineHost {
         else ProcNet.uid(proto, src)
 
     override fun onNew(c: Conn) { c.app = Apps.uid(c.uid).pkg; CaptureStore.add(c) }
+
+    override fun redirect(c: Conn): InetSocketAddress? {
+        val m = mitm ?: return null
+        if (c.proto != PROTO_TCP || c.dstPort != 443) return null
+        if (decryptApps.isNotEmpty() && c.app !in decryptApps) return null
+        c.mitm = true
+        return InetSocketAddress("127.0.0.1", m.port)
+    }
+    override fun onRedirected(c: Conn, localPort: Int) { mitm?.register(localPort, c.host ?: c.dst, c.dst, c.dstPort, c) }
+
     override fun onPayloadStored(c: Conn, bytes: Int) = CaptureStore.stored(c, bytes)
     override fun isBlocked(c: Conn) = c.app in Rules.apps || Rules.hostBlocked(c.host) || (blockQuic && c.proto == PROTO_UDP && c.dstPort == 443)
 

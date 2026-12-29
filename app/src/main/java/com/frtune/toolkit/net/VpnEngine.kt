@@ -25,6 +25,10 @@ interface EngineHost {
     fun protect(ch: DatagramChannel): Boolean
     fun uidOf(proto: Int, src: InetSocketAddress, dst: InetSocketAddress): Int
     fun target(addr: InetSocketAddress): InetSocketAddress = addr
+    /** Si la conexión debe descifrarse, devuelve la dirección del proxy MITM (y marca c.mitm). */
+    fun redirect(c: Conn): InetSocketAddress? = null
+    /** Avisa del puerto local con el que la conexión redirigida llegará al proxy. */
+    fun onRedirected(c: Conn, localPort: Int) {}
     fun onNew(c: Conn)
     fun isBlocked(c: Conn): Boolean
     val keepPayload: Boolean
@@ -158,7 +162,8 @@ class VpnEngine(private val tun: Tun, private val host: EngineHost, mtu: Int = 1
             val now = System.currentTimeMillis()
             conn.last = now
             if (sent) { conn.sent += len; conn.sentPkts++ } else { conn.received += len; conn.recvPkts++ }
-            if (host.keepPayload) { val n = conn.addPayload(sent, b, off, len, now); if (n > 0) host.onPayloadStored(conn, n) }
+            // En conexiones redirigidas al proxy MITM el payload es cifrado: lo escribe el proxy en claro.
+            if (host.keepPayload && !conn.mitm) { val n = conn.addPayload(sent, b, off, len, now); if (n > 0) host.onPayloadStored(conn, n) }
         }
     }
 
@@ -191,7 +196,9 @@ class VpnEngine(private val tun: Tun, private val host: EngineHost, mtu: Int = 1
             if (host.isBlocked(conn)) { reset(); close(ConnState.BLOCKED); return }
             ch.socket().tcpNoDelay = true
             if (!host.protect(ch)) { reset(); close(ConnState.FAILED); return }
-            val done = ch.connect(host.target(key.dst))
+            val redirected = host.redirect(conn)
+            val done = ch.connect(redirected ?: host.target(key.dst))
+            if (redirected != null) runCatching { host.onRedirected(conn, ch.socket().localPort) }
             sk = ch.register(selector, if (done) SelectionKey.OP_READ else SelectionKey.OP_CONNECT, this)
             if (done) connected()
         }
