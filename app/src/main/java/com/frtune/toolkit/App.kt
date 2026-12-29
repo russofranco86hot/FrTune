@@ -22,6 +22,7 @@ class App : Application() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Servicios activos", NotificationManager.IMPORTANCE_LOW))
         com.frtune.toolkit.priv.Priv.init()
+        com.frtune.toolkit.apk.ApkPatch.homeDir = filesDir
         // Restos de sesiones anteriores
         Thread { File(cacheDir, "share").deleteRecursively() }.start()
     }

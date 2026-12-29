@@ -104,6 +104,9 @@ dependencies {
     // Descompilación a Java y descodificación de recursos/manifiesto en el dispositivo.
     implementation("io.github.skylot:jadx-core:1.5.0")
     implementation("io.github.skylot:jadx-dex-input:1.5.0")
+    // Parcheo de APK con frida-gadget: firmar (apksig) y descomprimir el gadget .so.xz.
+    implementation("com.android.tools.build:apksig:8.9.2")
+    implementation("org.tukaani:xz:1.10")
 
     testImplementation("junit:junit:4.13.2")
     // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases
