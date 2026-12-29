@@ -29,3 +29,8 @@
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 -dontwarn javax.xml.**
+
+# Conscrypt empaquetado (emparejamiento ADB): shims de compatibilidad ausentes + API pública.
+-dontwarn com.android.org.conscrypt.**
+-dontwarn org.apache.harmony.xnet.provider.jsse.**
+-keep class org.conscrypt.** { *; }

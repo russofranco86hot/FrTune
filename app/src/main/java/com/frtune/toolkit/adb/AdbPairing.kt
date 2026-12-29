@@ -10,6 +10,7 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
+import org.conscrypt.Conscrypt
 
 /**
  * Cliente del emparejamiento ADB inalámbrico (Android 11+), sin Shizuku ni root, replicando el
@@ -37,7 +38,6 @@ object AdbPairing {
             ssl.startHandshake()
 
             val exported = exportKeyingMaterial(ssl, "adb-label\u0000", 64)
-                ?: return Result(false, null, "No se pudo exportar material de clave TLS (¿TLS 1.3 no disponible?)")
             val password = code.toByteArray(Charsets.US_ASCII) + exported
 
             val spake = Spake2.start(Spake2.ROLE_ALICE, CLIENT_NAME, SERVER_NAME, password)
@@ -88,7 +88,8 @@ object AdbPairing {
             override fun checkServerTrusted(c: Array<out X509Certificate>?, a: String?) {}
             override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
         }
-        val ctx = SSLContext.getInstance("TLSv1.3")
+        // Conscrypt empaquetado: garantiza TLS 1.3 y el exporter RFC 5705 en cualquier dispositivo.
+        val ctx = SSLContext.getInstance("TLSv1.3", Conscrypt.newProvider())
         ctx.init(kmf.keyManagers, arrayOf(trustAll), SecureRandom())
         val ssl = ctx.socketFactory.createSocket(socket, host, port, true) as SSLSocket
         ssl.useClientMode = true
@@ -96,12 +97,23 @@ object AdbPairing {
         return ssl
     }
 
-    /** RFC 5705 exporter vía Conscrypt (reflexión); la etiqueta incluye el NUL final. */
-    private fun exportKeyingMaterial(ssl: SSLSocket, label: String, length: Int): ByteArray? = runCatching {
-        val m = ssl.javaClass.getMethod("exportKeyingMaterial", String::class.java, ByteArray::class.java, Int::class.javaPrimitiveType)
-        m.isAccessible = true
-        m.invoke(ssl, label, null, length) as ByteArray
-    }.getOrNull()
+    /** RFC 5705 exporter; la etiqueta incluye el NUL final. Usa Conscrypt empaquetado y, si no, reflexión. */
+    private fun exportKeyingMaterial(ssl: SSLSocket, label: String, length: Int): ByteArray {
+        val errs = StringBuilder()
+        runCatching { return Conscrypt.exportKeyingMaterial(ssl, label, null, length) }
+            .onFailure { errs.append("conscrypt: ").append(it.cause?.message ?: it.message).append("; ") }
+        var cls: Class<*>? = ssl.javaClass
+        while (cls != null) {
+            try {
+                val m = cls.getDeclaredMethod("exportKeyingMaterial", String::class.java, ByteArray::class.java, Int::class.javaPrimitiveType)
+                m.isAccessible = true
+                (m.invoke(ssl, label, null, length) as? ByteArray)?.let { return it }
+            } catch (_: NoSuchMethodException) {
+            } catch (t: Throwable) { errs.append(cls.simpleName).append(": ").append(t.cause?.message ?: t.message).append("; ") }
+            cls = cls.superclass
+        }
+        error("No se pudo exportar material de clave TLS [${errs.ifEmpty { StringBuilder("método no encontrado") }}]")
+    }
 
     private fun writeHeader(out: java.io.OutputStream, type: Int, payload: Int) {
         out.write(byteArrayOf(1, type.toByte(),

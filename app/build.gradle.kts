@@ -111,10 +111,19 @@ dependencies {
     // Parcheo de APK con frida-gadget: firmar (apksig) y descomprimir el gadget .so.xz.
     implementation("com.android.tools.build:apksig:8.9.2")
     implementation("org.tukaani:xz:1.10")
+    // Conscrypt empaquetado: TLS 1.3 + exportación RFC 5705 (emparejamiento ADB) sin depender
+    // del Conscrypt del sistema, restringido por hidden-API en Android reciente.
+    implementation("org.conscrypt:conscrypt-android:2.5.2")
 
     testImplementation("junit:junit:4.13.2")
     // PDFBox ya aporta BouncyCastle; dos versiones a la vez rompen las clases
     testImplementation("org.robolectric:robolectric:4.14.1") { exclude(group = "org.bouncycastle") }
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Conscrypt-android necesita JNI nativo que no existe en el JVM de los tests y choca con el
+// Conscrypt que trae Robolectric; se excluye del classpath de pruebas (en el dispositivo sí va).
+configurations.configureEach {
+    if (name.contains("UnitTest")) exclude(group = "org.conscrypt", module = "conscrypt-android")
 }
