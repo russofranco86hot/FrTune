@@ -26,10 +26,12 @@ import javax.net.ssl.X509TrustManager
  */
 class AdbConnection(private val host: String, private val port: Int) {
     private var sock: Socket? = null
+    private var active: Socket? = null
     private var inp: DataInputStream? = null
     private var out: OutputStream? = null
     private var negotiated = false
     private var localId = 0
+    private val writeLock = Any()
     var banner: String = ""; private set
 
     private companion object {
@@ -37,11 +39,14 @@ class AdbConnection(private val host: String, private val port: Int) {
         const val A_CLSE = 0x45534c43; const val A_WRTE = 0x45545257; const val A_STLS = 0x534C5453
         const val A_VERSION = 0x01000001; const val A_STLS_VERSION = 0x01000000
         const val MAX_PAYLOAD = 1024 * 1024
+        // Subprotocolo shell v2 (AOSP shell_protocol.h): id (1 byte) + longitud (uint32 LE) + datos.
+        const val ID_STDIN = 0; const val ID_STDOUT = 1; const val ID_STDERR = 2
+        const val ID_EXIT = 3; const val ID_CLOSE_STDIN = 4; const val ID_WINDOW = 5
     }
 
     fun connect() {
         val s = Socket().apply { connect(InetSocketAddress(host, port), 10_000); tcpNoDelay = true; soTimeout = 30_000 }
-        sock = s; inp = DataInputStream(s.getInputStream().buffered()); out = s.getOutputStream()
+        sock = s; active = s; inp = DataInputStream(s.getInputStream().buffered()); out = s.getOutputStream()
         write(A_CNXN, A_VERSION, MAX_PAYLOAD, "host::features=shell_v2,cmd".toByteArray() + 0)
         var m = read()
         if (m.cmd == A_STLS) {
@@ -71,13 +76,65 @@ class AdbConnection(private val host: String, private val port: Int) {
         return sb.toString()
     }
 
+    /**
+     * Abre una sesión `shell,v2` interactiva (PTY). El hilo lector entrega stdout/stderr por
+     * [onData] y el código de salida por [onExit] (ambos en un hilo de fondo).
+     */
+    fun openShellV2(command: String?, onData: (ByteArray, Boolean) -> Unit, onExit: (Int) -> Unit): ShellV2 {
+        val lid = ++localId
+        val svc = "shell,v2,pty,TERM=xterm-256color:" + (command ?: "")
+        write(A_OPEN, lid, 0, svc.toByteArray() + 0)
+        runCatching { active?.soTimeout = 0 }
+        val s = ShellV2(lid, onData, onExit)
+        s.start()
+        return s
+    }
+
+    inner class ShellV2(private val lid: Int, private val onData: (ByteArray, Boolean) -> Unit, private val onExit: (Int) -> Unit) {
+        private var remoteId = 0
+        @Volatile private var done = false
+        private var acc = ByteArray(0)
+
+        fun start() {
+            Thread {
+                try {
+                    while (!done) {
+                        val m = read()
+                        when (m.cmd) {
+                            A_OKAY -> if (remoteId == 0) remoteId = m.arg0
+                            A_WRTE -> { if (remoteId == 0) remoteId = m.arg0; write(A_OKAY, lid, m.arg0, ByteArray(0)); feed(m.payload) }
+                            A_CLSE -> { runCatching { write(A_CLSE, lid, m.arg0, ByteArray(0)) }; finish(-1); break }
+                            else -> {}
+                        }
+                    }
+                } catch (_: Throwable) { finish(-1) }
+            }.apply { isDaemon = true }.start()
+        }
+
+        private val parser = ShellV2Codec.Parser()
+        private fun feed(chunk: ByteArray) = parser.feed(chunk) { id, data ->
+            when (id) {
+                ID_STDOUT -> onData(data, false)
+                ID_STDERR -> onData(data, true)
+                ID_EXIT -> finish(if (data.isNotEmpty()) data[0].toInt() and 0xff else 0)
+            }
+        }
+
+        private fun finish(code: Int) { if (!done) { done = true; onExit(code) } }
+
+        fun stdin(bytes: ByteArray) { if (!done) runCatching { write(A_WRTE, lid, remoteId, ShellV2Codec.pack(ID_STDIN, bytes)) } }
+        fun resize(rows: Int, cols: Int) { if (!done) runCatching { write(A_WRTE, lid, remoteId, ShellV2Codec.pack(ID_WINDOW, ("${rows}x$cols,0x0").toByteArray() + 0)) } }
+        fun closeStdin() { if (!done) runCatching { write(A_WRTE, lid, remoteId, ShellV2Codec.pack(ID_CLOSE_STDIN, ByteArray(0))) } }
+        fun close() { if (!done) { done = true; runCatching { write(A_CLSE, lid, remoteId, ByteArray(0)) } } }
+    }
+
     fun close() { runCatching { sock?.close() } }
 
     // --- protocolo ---
 
     private class Msg(val cmd: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
-    private fun write(cmd: Int, arg0: Int, arg1: Int, payload: ByteArray) {
+    private fun write(cmd: Int, arg0: Int, arg1: Int, payload: ByteArray) = synchronized(writeLock) {
         val check = if (negotiated) 0 else payload.fold(0) { a, b -> a + (b.toInt() and 0xff) }
         val h = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
         h.putInt(cmd); h.putInt(arg0); h.putInt(arg1); h.putInt(payload.size); h.putInt(check); h.putInt(cmd.inv())
@@ -118,6 +175,29 @@ class AdbConnection(private val host: String, private val port: Int) {
         val ssl = ctx.socketFactory.createSocket(raw, host, port, true) as SSLSocket
         ssl.useClientMode = true; ssl.enabledProtocols = arrayOf("TLSv1.3"); ssl.soTimeout = 30_000
         ssl.startHandshake()
-        inp = DataInputStream(ssl.inputStream.buffered()); out = ssl.outputStream
+        active = ssl; inp = DataInputStream(ssl.inputStream.buffered()); out = ssl.outputStream
+    }
+}
+
+/** Subprotocolo shell v2: enmarcado id(1) + longitud(uint32 LE) + datos (AOSP shell_protocol). */
+internal object ShellV2Codec {
+    fun pack(id: Int, data: ByteArray): ByteArray =
+        ByteBuffer.allocate(5 + data.size).order(ByteOrder.LITTLE_ENDIAN)
+            .put(id.toByte()).putInt(data.size).put(data).array()
+
+    /** Acumula bytes y emite cada paquete completo; un paquete puede repartirse entre varios feeds. */
+    class Parser {
+        private var acc = ByteArray(0)
+        fun feed(chunk: ByteArray, emit: (id: Int, data: ByteArray) -> Unit) {
+            acc += chunk
+            var off = 0
+            while (acc.size - off >= 5) {
+                val id = acc[off].toInt() and 0xff
+                val len = ByteBuffer.wrap(acc, off + 1, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                if (len < 0 || acc.size - off - 5 < len) break
+                emit(id, acc.copyOfRange(off + 5, off + 5 + len)); off += 5 + len
+            }
+            if (off > 0) acc = acc.copyOfRange(off, acc.size)
+        }
     }
 }
