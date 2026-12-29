@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: apk-${{ github.ref }}
+  # En main cada cambio termina su compilación, porque cada uno publica su release.
+  group: apk-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -68,6 +69,7 @@ jobs:
       - name: Compilar versión final
         env:
           FRTUNE_VERSION_CODE: ${{ github.run_number }}
+          FRTUNE_VERSION_NAME: 1.0.${{ github.run_number }}
         run: ./gradlew :app:assembleRelease
 
       - name: Verificar firma
@@ -91,7 +93,7 @@ jobs:
           path: out/*.apk
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: apk
     runs-on: ubuntu-latest
     permissions:
@@ -101,6 +103,20 @@ jobs:
         with:
           name: FrTune-APK
           path: out
-      - env:
+      - name: Publicar release
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/*.apk --repo "$GITHUB_REPOSITORY" --title "FrTune $GITHUB_REF_NAME" --generate-notes
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          CAMBIOS: ${{ github.event.head_commit.message }}
+        run: |
+          {
+            printf '%s\n\n' "$CAMBIOS" | grep -vE '^(Co-Authored-By|Claude-Session):' || true
+            echo "**FrTune-arm64-v8a.apk** es la versión para casi todos los móviles actuales. Si no se instala, usa **FrTune-universal.apk**."
+          } > notas.md
+          # Al repetir una ejecución la release ya existe: sólo se sustituyen los APK.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/*.apk --clobber
+          else
+            gh release create "$TAG" out/*.apk --target "$GITHUB_SHA" --title "FrTune ${TAG#v}" --notes-file notas.md
+          fi

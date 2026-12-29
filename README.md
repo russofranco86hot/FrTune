@@ -35,7 +35,7 @@ Toolkit avanzado para Android 8 o superior. Todo se procesa en el teléfono, sin
 
 ## Compilación y firma
 
-Cada push a `main` o `claude/**` ejecuta las pruebas y genera los APK firmados, disponibles en *Actions › Compilar APK › FrTune‑APK*. Una etiqueta `v*` publica además una release.
+Cada push a `main` ejecuta las pruebas y publica una [release](https://github.com/russofranco86hot/FrTune/releases/latest) con los APK firmados. Descarga directa de la última versión: [FrTune‑arm64‑v8a.apk](https://github.com/russofranco86hot/FrTune/releases/latest/download/FrTune-arm64-v8a.apk) · [FrTune‑universal.apk](https://github.com/russofranco86hot/FrTune/releases/latest/download/FrTune-universal.apk).
 
 Secrets necesarios (entre paréntesis, otros nombres aceptados):
 
