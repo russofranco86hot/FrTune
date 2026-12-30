@@ -134,17 +134,30 @@ object Priv {
                 if (ep != null) {
                     attempting = true
                     Thread {
-                        // La detección ya verificó (bind-check) que adbd escucha en 127.0.0.1:puerto y
-                        // entrega ese host; conectamos ahí al instante, como Shizuku.
-                        val ok = connectAdb(ep.host, ep.port).isSuccess
+                        // DIAGNÓSTICO: probamos cada loopback y mostramos el error EXACTO de cada uno,
+                        // para saber si es ECONNREFUSED (nada escucha) o falla el TLS/protocolo (sí entra).
+                        var ok = false
+                        val diag = StringBuilder()
+                        for (h in linkedSetOf("127.0.0.1", "::1", ep.host)) {
+                            val r = connectAdb(h, ep.port)
+                            if (r.isSuccess) { ok = true; break }
+                            val msg = (r.exceptionOrNull()?.message ?: "?").let {
+                                when {
+                                    it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "RECHAZADO"
+                                    it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "TIMEOUT"
+                                    else -> it.take(60)
+                                }
+                            }
+                            diag.append("$h→$msg  ")
+                        }
                         attempting = false
                         when {
                             ok -> { adbStatus.value = "✓ Conectado. FrTune ya tiene ADB."; stopAutoAdb() }
-                            System.currentTimeMillis() - started > 25_000 -> {
-                                adbStatus.value = "No se pudo conectar: el puerto de depuración rota demasiado rápido en este equipo. La vía fiable aquí es Shizuku."
+                            System.currentTimeMillis() - started > 30_000 -> {
+                                adbStatus.value = "No conectó. Puerto ${ep.port}: $diag"
                                 stopAutoAdb()
                             }
-                            else -> adbStatus.value = "Buscando el puerto vivo… (probado ${ep.port})"
+                            else -> adbStatus.value = "Puerto ${ep.port}: $diag"
                         }
                     }.apply { isDaemon = true }.start()
                 }
