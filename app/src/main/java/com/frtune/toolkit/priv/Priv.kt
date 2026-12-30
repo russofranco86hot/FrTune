@@ -172,6 +172,22 @@ object Priv {
                     }
                 }.onFailure { stat("No pude crear el socket propio: ${it.message?.take(40)}") }
 
+                // 1b) Socket PROPIO pero en la IP Wi‑Fi (SÍ sujeta a Protección de Red Local). Si esto
+                // falla mientras el de loopback conecta, la LNP bloquea la IP Wi‑Fi pese al permiso.
+                for (ip in com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()) {
+                    runCatching {
+                        java.net.ServerSocket().use { ss ->
+                            ss.bind(java.net.InetSocketAddress(ip, 0), 1)
+                            val p = ss.localPort
+                            Thread { runCatching { ss.accept() } }.apply { isDaemon = true }.start()
+                            val r = runCatching {
+                                java.net.Socket().use { it.connect(java.net.InetSocketAddress(ip, p), 1500) }
+                            }
+                            stat("A socket PROPIO en IP Wi‑Fi ($ip:$p): ${if (r.isSuccess) "CONECTA ✓" else "FALLA (${r.exceptionOrNull()?.message?.take(40)})"}")
+                        }
+                    }.onFailure { stat("No pude probar socket propio en $ip: ${it.message?.take(40)}") }
+                }
+
                 // 2) Sockets de OTRO proceso: puertos que escuchan ahora en 127.0.0.1 (no de FrTune).
                 stat("Buscando puertos que escuchan (otros procesos)…")
                 val open = scanOpenPorts("127.0.0.1").take(8)
