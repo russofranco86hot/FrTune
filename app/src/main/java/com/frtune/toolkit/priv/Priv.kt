@@ -95,10 +95,18 @@ object Priv {
      * privilegios para toda la app (sin PC ni Shizuku). Hay que haber emparejado antes.
      */
     fun connectAdb(host: String, port: Int): Result<Unit> = runCatching {
-        adb?.let { runCatching { it.close() } }
-        val conn = AdbConnection(host, port)
-        conn.connect()
-        adb = conn; adbConnected.value = true; refresh()
+        require(port in 1..65535) { "Puerto inválido ($port). Escribe el puerto de la pantalla principal de Depuración inalámbrica." }
+        adb?.let { runCatching { it.close() } }; adb = null; adbConnected.value = false
+        // Para conectarse a sí mismo, el loopback suele ir mejor que la IP Wi‑Fi (como hace Shizuku).
+        val hosts = linkedSetOf("127.0.0.1", "localhost", host.trim()).filter { it.isNotBlank() }
+        var last: Throwable? = null
+        for (h in hosts) {
+            try {
+                val conn = AdbConnection(h, port); conn.connect()
+                adb = conn; adbConnected.value = true; refresh(); return@runCatching
+            } catch (e: Throwable) { last = e }
+        }
+        throw IllegalStateException("No conecta a :$port (probé 127.0.0.1 y $host). ${last?.message ?: ""}".trim())
     }.onFailure { adb = null; adbConnected.value = false; refresh() }
 
     fun disconnectAdb() {
