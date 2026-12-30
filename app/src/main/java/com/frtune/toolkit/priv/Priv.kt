@@ -246,20 +246,14 @@ object Priv {
                 val lastErr = java.util.concurrent.ConcurrentHashMap<String, String>()
                 var rounds = 0
                 var lastLog = 0L
-                var lastScanAt = 0L
                 while (autoRunning && adb == null && System.currentTimeMillis() - started < 100_000) {
-                    // Siembra candidatos: además de lo que anuncia el mDNS, los puertos que SÍ escuchan
-                    // en 127.0.0.1 (escaneo ligero de loopback cada ~12 s; el mDNS da puertos fantasma).
-                    val nowMs0 = System.currentTimeMillis()
-                    // Re-lee el puerto real de propiedad (puede aparecer/cambiar al (re)activar la depuración).
+                    // Candidatos SOLO del mDNS (y de la propiedad del sistema, si existiera). El puerto que
+                    // anuncia el mDNS hay que atacarlo AL INSTANTE y sin pausa (como Shizuku): adbd lo abre
+                    // en una ventana breve tras anunciarlo. Nada de escaneo previo (solo hallaba sockets
+                    // del propio FrTune y retrasaba 11 s el primer intento).
                     adbTcpPortFromProps().takeIf { it > 0 }?.let { candidates.add(it) }
-                    if (nowMs0 - lastScanAt > 12_000) {
-                        lastScanAt = nowMs0
-                        stat("Buscando puertos que escuchan en este equipo…")
-                        scanOpenPorts("127.0.0.1").forEach { candidates.add(it) }
-                    }
                     val ports = candidates.toList()
-                    if (ports.isEmpty()) { runCatching { Thread.sleep(200) }; continue }
+                    if (ports.isEmpty()) { runCatching { Thread.sleep(150) }; continue }
                     rounds++
                     for (port in ports) {
                         for (h in hosts) {
