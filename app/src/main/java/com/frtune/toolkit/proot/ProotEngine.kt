@@ -50,14 +50,15 @@ object ProotEngine {
         "PROOT_NO_SECCOMP" to "1",
     )
 
-    /** Ejecuta un comando corto y recoge su salida combinada (con watchdog). */
-    private fun exec(ctx: Context, cmd: List<String>, timeoutMs: Long): String {
+    /** Ejecuta un comando corto y recoge su salida combinada + código de salida (con watchdog). */
+    private fun exec(ctx: Context, cmd: List<String>, timeoutMs: Long, extraEnv: Map<String, String> = emptyMap()): String {
         val sb = StringBuilder()
         val p = runCatching {
-            ProcessBuilder(cmd).redirectErrorStream(true).also { it.environment().putAll(env(ctx)) }.start()
+            ProcessBuilder(cmd).redirectErrorStream(true).also { it.environment().putAll(env(ctx)); it.environment().putAll(extraEnv) }.start()
         }.getOrElse { return "ERROR al lanzar: ${it.message}" }
         val t = Thread { runCatching { p.inputStream.bufferedReader().forEachLine { sb.appendLine(it) } } }.apply { isDaemon = true; start() }
-        if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) { p.destroyForcibly(); sb.appendLine("[timeout]") }
+        val fin = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!fin) { p.destroyForcibly(); sb.appendLine("[timeout]") } else sb.append("[exit ${p.exitValue()}]")
         t.join(500)
         return sb.toString().trim()
     }
@@ -68,17 +69,27 @@ object ProotEngine {
      */
     fun diagnose(ctx: Context): String {
         val proot = prootBin(ctx); val loader = loaderBin(ctx)
+        val pp = proot.absolutePath
         val sb = StringBuilder()
-        sb.appendLine("ABI: ${Build.SUPPORTED_ABIS.firstOrNull()}")
-        sb.appendLine("proot: ${if (proot.exists()) "${proot.length()} bytes" else "NO ENCONTRADO"}")
-        sb.appendLine("loader: ${if (loader.exists()) "${loader.length()} bytes" else "NO ENCONTRADO"}")
+        sb.appendLine("ABI: ${Build.SUPPORTED_ABIS.firstOrNull()}  ·  SDK ${Build.VERSION.SDK_INT}")
+        sb.appendLine("proot: ${if (proot.exists()) "${proot.length()} B" else "NO ENCONTRADO"}  loader: ${if (loader.exists()) "${loader.length()} B" else "NO ENCONTRADO"}")
         if (!proot.exists() || !loader.exists()) return sb.append("\nBinarios ausentes: reinstala el APK.").toString()
-        sb.appendLine("\n--- proot --version ---")
-        sb.appendLine(exec(ctx, listOf(proot.absolutePath, "--version"), 8000).ifBlank { "(sin salida)" })
-        sb.appendLine("\n--- prueba ptrace (proot sh echo) ---")
-        val test = exec(ctx, listOf(proot.absolutePath, "-0", "/system/bin/sh", "-c", "echo PROOT_OK; uname -m"), 12000)
-        sb.appendLine(test.ifBlank { "(sin salida)" })
-        sb.appendLine("\n${if (test.contains("PROOT_OK")) "✅ proot FUNCIONA en este dispositivo" else "❌ proot no completó la prueba (¿kernel sin ptrace?)"}")
+
+        sb.appendLine("\n1) echo directo (sin -0):")
+        val t1 = exec(ctx, listOf(pp, "/system/bin/echo", "PROOT_OK"), 10000)
+        sb.appendLine(t1.ifBlank { "(sin salida)" })
+
+        sb.appendLine("\n2) sh con -0 (fake-root):")
+        val t2 = exec(ctx, listOf(pp, "-0", "/system/bin/sh", "-c", "echo PROOT_OK; uname -m"), 12000)
+        sb.appendLine(t2.ifBlank { "(sin salida)" })
+
+        val ok = t1.contains("PROOT_OK") || t2.contains("PROOT_OK")
+        if (!ok) {
+            sb.appendLine("\n3) detalle (PROOT_VERBOSE=1):")
+            val v = exec(ctx, listOf(pp, "/system/bin/echo", "ok"), 12000, mapOf("PROOT_VERBOSE" to "1"))
+            sb.appendLine(v.lines().takeLast(18).joinToString("\n").ifBlank { "(sin salida)" })
+        }
+        sb.appendLine("\n${if (ok) "✅ proot FUNCIONA en este dispositivo" else "❌ proot no completó la prueba"}")
         return sb.toString().trim()
     }
 
