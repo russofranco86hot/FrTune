@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -31,6 +33,8 @@ fun AccesoScreen() {
     val adbOn by Priv.adbConnected.collectAsStateWithLifecycle()
     val adbStatus by Priv.adbStatus.collectAsStateWithLifecycle()
     DisposableEffect(Unit) { onDispose { Priv.stopAutoAdb() } }
+    // Android 16+ (Local Network Protection): pide acceso a la red local antes de conectar a adbd.
+    val lanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Priv.autoConnectAdb(c) }
     var host by remember { mutableStateOf(AdbPrefs.host(c)) }
     var cport by remember { mutableStateOf(AdbPrefs.connPort(c)) }
     var adbMsg by remember { mutableStateOf("") }
@@ -70,9 +74,10 @@ fun AccesoScreen() {
                     Item("1 · Emparejar (una vez)", "Abre la pantalla de emparejar ADB") { nav?.navigate("pair") }
                     Text("2 · Deja abierta la «Depuración inalámbrica» en Ajustes (pantalla dividida) y pulsa aquí: FrTune detecta el puerto y se conecta al instante, antes de que caduque.", color = Ash, style = MaterialTheme.typography.bodySmall)
                     Button(
-                        onClick = { adbMsg = ""; Priv.autoConnectAdb(c) },
+                        onClick = { adbMsg = ""; lanLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK") },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Buscar y conectar automáticamente") }
+                    Text("Android 16 exige permiso de «acceso a la red local» para conectar a la depuración de este teléfono. Si aparece el aviso, concédelo. (Shizuku lo pide por lo mismo.)", color = Ash, style = MaterialTheme.typography.bodySmall)
                     if (adbStatus.isNotEmpty()) Mono(adbStatus)
                     OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.fillMaxWidth()) { Text("Detener") }
                     Text("— o a mano —", color = Ash, style = MaterialTheme.typography.bodySmall)
