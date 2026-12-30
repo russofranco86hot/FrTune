@@ -17,13 +17,13 @@ val releaseStore = signingValue("FRTUNE_KEYSTORE_FILE")
 
 android {
     namespace = "com.frtune.toolkit"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.frtune.toolkit"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = (System.getenv("FRTUNE_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("FRTUNE_VERSION_NAME") ?: "1.0.0"
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } }
