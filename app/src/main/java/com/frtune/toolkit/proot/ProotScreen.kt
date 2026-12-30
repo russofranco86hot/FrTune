@@ -62,6 +62,13 @@ fun ProotScreen() {
                     Text("FrTune trae proot compilado desde fuente (sin Termux ni root). Falta un rootfs (el sistema de archivos de la distro). Impórtalo o descárgalo; luego tendrás una shell de Linux y, con apt, herramientas de Kali.", color = Ash)
                     Text("Arquitectura de este dispositivo: ${ProotEngine.distroArch()}", color = Ash)
                 }
+                Panel("Diagnóstico · ¿funciona proot aquí?") {
+                    Text("Comprueba que proot arranca en tu dispositivo SIN descargar nada (usa el propio Android como raíz). Hazlo antes de bajar un rootfs grande.", color = Ash)
+                    Button({
+                        busy = true; status = "Probando proot…"
+                        job.run("Diagnóstico proot…") { val r = io { ProotEngine.diagnose(c) }; busy = false; status = r }
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Probar que proot funciona") }
+                }
                 Panel("Opción A · Importar .tar.xz") {
                     Text("Descarga un rootfs (p. ej. de proot-distro: kali/debian/alpine para ${ProotEngine.distroArch()}) y selecciónalo aquí.", color = Ash)
                     Button({ picker.launch(arrayOf("*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Importar rootfs (.tar.xz)") }

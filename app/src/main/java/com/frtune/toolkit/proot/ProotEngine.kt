@@ -1,7 +1,9 @@
 package com.frtune.toolkit.proot
 
 import android.content.Context
+import android.os.Build
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Motor de Linux rootless por proot (chroot en espacio de usuario, sin root ni Shizuku).
@@ -48,8 +50,40 @@ object ProotEngine {
         "PROOT_NO_SECCOMP" to "1",
     )
 
+    /** Ejecuta un comando corto y recoge su salida combinada (con watchdog). */
+    private fun exec(ctx: Context, cmd: List<String>, timeoutMs: Long): String {
+        val sb = StringBuilder()
+        val p = runCatching {
+            ProcessBuilder(cmd).redirectErrorStream(true).also { it.environment().putAll(env(ctx)) }.start()
+        }.getOrElse { return "ERROR al lanzar: ${it.message}" }
+        val t = Thread { runCatching { p.inputStream.bufferedReader().forEachLine { sb.appendLine(it) } } }.apply { isDaemon = true; start() }
+        if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) { p.destroyForcibly(); sb.appendLine("[timeout]") }
+        t.join(500)
+        return sb.toString().trim()
+    }
+
+    /**
+     * Prueba que proot arranca en ESTE dispositivo SIN descargar un rootfs: usa el sistema de
+     * archivos del propio Android como raíz. Si aparece "PROOT_OK", el ptrace y el loader funcionan.
+     */
+    fun diagnose(ctx: Context): String {
+        val proot = prootBin(ctx); val loader = loaderBin(ctx)
+        val sb = StringBuilder()
+        sb.appendLine("ABI: ${Build.SUPPORTED_ABIS.firstOrNull()}")
+        sb.appendLine("proot: ${if (proot.exists()) "${proot.length()} bytes" else "NO ENCONTRADO"}")
+        sb.appendLine("loader: ${if (loader.exists()) "${loader.length()} bytes" else "NO ENCONTRADO"}")
+        if (!proot.exists() || !loader.exists()) return sb.append("\nBinarios ausentes: reinstala el APK.").toString()
+        sb.appendLine("\n--- proot --version ---")
+        sb.appendLine(exec(ctx, listOf(proot.absolutePath, "--version"), 8000).ifBlank { "(sin salida)" })
+        sb.appendLine("\n--- prueba ptrace (proot sh echo) ---")
+        val test = exec(ctx, listOf(proot.absolutePath, "-0", "/system/bin/sh", "-c", "echo PROOT_OK; uname -m"), 12000)
+        sb.appendLine(test.ifBlank { "(sin salida)" })
+        sb.appendLine("\n${if (test.contains("PROOT_OK")) "✅ proot FUNCIONA en este dispositivo" else "❌ proot no completó la prueba (¿kernel sin ptrace?)"}")
+        return sb.toString().trim()
+    }
+
     /** Arquitectura de proot-distro para la ABI del dispositivo (para sugerir URL de rootfs). */
-    fun distroArch(): String = when (android.os.Build.SUPPORTED_ABIS.firstOrNull()) {
+    fun distroArch(): String = when (Build.SUPPORTED_ABIS.firstOrNull()) {
         "arm64-v8a" -> "aarch64"
         "armeabi-v7a" -> "arm"
         "x86_64" -> "x86_64"
