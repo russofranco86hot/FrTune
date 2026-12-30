@@ -1,5 +1,7 @@
 package com.frtune.toolkit.adb
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,11 +22,26 @@ fun AdbPairScreen() {
     var code by remember { mutableStateOf("") }
     val log = remember { mutableStateListOf<String>() }
 
+    fun openDevAdjacent() {
+        val i = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        )
+        runCatching { c.startActivity(i) }.onFailure { c.toast("Abre Ajustes → Opciones de desarrollador manualmente") }
+    }
+
     Screen("Emparejar ADB (sin Shizuku)") {
         Scrolling {
+            Panel("⚠ Evita que el código caduque (pantalla dividida)") {
+                Text("El cuadro de vinculación se CIERRA al salir de Ajustes, por eso no te da tiempo. Solución: usa PANTALLA DIVIDIDA para ver el código y FrTune a la vez.", color = Ash)
+                Button({ openDevAdjacent() }, modifier = Modifier.fillMaxWidth()) { Text("Abrir Opciones de desarrollador al lado") }
+                Text("Pasos:", color = Ash)
+                Text("1) Abre Recientes, mantén pulsado el icono de FrTune → «Pantalla dividida».", color = Ash)
+                Text("2) En la otra mitad: Ajustes → Opciones de desarrollador → Depuración inalámbrica → «Vincular dispositivo con código de vinculación».", color = Ash)
+                Text("3) La IP y el puerto se autocompletan aquí abajo (detección automática). Solo escribe el código de 6 cifras y pulsa Emparejar.", color = Ash)
+            }
             DiscoverPanel(AdbDiscovery.PAIRING) { h, p -> host = h; port = p.toString() }
             Panel("Dispositivo objetivo") {
-                Text("En el otro dispositivo: Opciones de desarrollador → Depuración inalámbrica → «Vincular dispositivo con código de vinculación». Copia aquí la IP, el puerto y el código.", color = Ash)
+                Text("Si la detección automática no rellena IP/puerto, cópialos del cuadro de vinculación. El código siempre hay que escribirlo a mano.", color = Ash)
                 Field(host, { host = it }, "IP (p. ej. 192.168.1.50)")
                 Field(port, { port = it.filter(Char::isDigit) }, "Puerto de vinculación (p. ej. 37123)")
                 Field(code, { code = it.filter(Char::isDigit).take(6) }, "Código de 6 cifras")
