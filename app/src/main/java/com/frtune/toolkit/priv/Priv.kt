@@ -190,7 +190,7 @@ object Priv {
                     runCatching { Thread.sleep(800) }
                 }
                 if (autoRunning && adb == null) {
-                    adbStatus.value = "No encontré el puerto de adbd. Asegúrate de haber emparejado y de que «Depuración inalámbrica» siga activada, y reintenta."
+                    adbStatus.value = "No encontré adbd. Escaneo → ${lastScanInfo.ifBlank { "(sin datos)" }}. Verifica que «Depuración inalámbrica» siga activada y reintenta."
                 }
             } catch (t: Throwable) {
                 adbStatus.value = "Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta."
@@ -223,6 +223,8 @@ object Priv {
             }
             if (!autoRunning || adb != null) return adb != null
             val resumen = openByHost.entries.joinToString(" ") { "${it.key}=${it.value.size}" }
+            // Guarda el detalle (puertos reales por host) para el mensaje final de diagnóstico.
+            lastScanInfo = openByHost.entries.joinToString(" | ") { (h, ps) -> "$h: ${ps.take(14).joinToString(",")}" }
             adbStatus.value = "Abiertos: $resumen. Probando ADB…"
             val adbish = StringBuilder()
             val probe = java.util.concurrent.Executors.newCachedThreadPool()
@@ -242,12 +244,15 @@ object Priv {
                     if (res.second) adbish.append("$h:$p ")
                 }
             } finally { runCatching { probe.shutdownNow() } }
+            if (adbish.isNotEmpty()) lastScanInfo += " · adbish: $adbish"
             if (autoRunning && adb == null) adbStatus.value =
                 if (adbish.isNotEmpty()) "Parecen adbd pero no completaron (¿emparejar de nuevo?): $adbish· reintentando…"
                 else "Abiertos: $resumen · ninguno respondió ADB. Reintentando…"
             return false
         } finally { scanning = false }
     }
+
+    @Volatile private var lastScanInfo = ""
 
     /**
      * Barrido paralelo de puertos abiertos (TCP connect) de un host. Un semáforo limita los sockets
