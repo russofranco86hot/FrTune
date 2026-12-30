@@ -134,25 +134,43 @@ object Priv {
         val app = ctx.applicationContext
         autoRunning = true
         val started = System.currentTimeMillis()
+        val wifiIps = com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()
         val mdns = com.frtune.toolkit.adb.AdbMdns(app, com.frtune.toolkit.adb.AdbMdns.TLS_CONNECT) { port ->
             if (!autoRunning || adb != null || port !in 1..65535 || attempting) return@AdbMdns
             attempting = true
-            adbStatus.value = "Puerto vivo $port en 127.0.0.1: conectando…"
+            adbStatus.value = "Puerto vivo $port: conectando…"
             Thread {
-                val r = connectAdb("127.0.0.1", port)
-                attempting = false
-                if (r.isSuccess) {
-                    adbStatus.value = "✓ Conectado (127.0.0.1:$port). FrTune ya tiene ADB."
-                    autoRunning = false; refresh(); stopAutoAdb()
-                } else {
-                    val msg = (r.exceptionOrNull()?.message ?: "?").let {
-                        when {
-                            it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "rechazado"
-                            it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "timeout"
-                            else -> it.take(40)
+                // Shizuku conecta a 127.0.0.1; pero en este equipo el ss mostró a adbd ligado a la IP
+                // Wi‑Fi, así que probamos loopback Y las IPs Wi‑Fi del propio teléfono. Un reintento
+                // breve por si el listener tarda un instante en levantar tras anunciarse.
+                val hosts = linkedSetOf("127.0.0.1").apply { addAll(wifiIps) }
+                var okHost: String? = null
+                val diag = StringBuilder()
+                outer@ for (attempt in 0..1) {
+                    for (h in hosts) {
+                        if (!autoRunning || adb != null) break@outer
+                        val r = connectAdb(h, port)
+                        if (r.isSuccess) { okHost = h; break@outer }
+                        if (attempt == 0) {
+                            val msg = (r.exceptionOrNull()?.message ?: "?").let {
+                                when {
+                                    it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "rechazado"
+                                    it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "timeout"
+                                    it.contains("unreachable", true) -> "inalcanzable"
+                                    else -> it.take(30)
+                                }
+                            }
+                            diag.append("$h→$msg ")
                         }
                     }
-                    adbStatus.value = "Puerto $port: $msg. Reintentando…"
+                    if (okHost == null) runCatching { Thread.sleep(300) }
+                }
+                attempting = false
+                if (okHost != null) {
+                    adbStatus.value = "✓ Conectado ($okHost:$port). FrTune ya tiene ADB."
+                    autoRunning = false; refresh(); stopAutoAdb()
+                } else {
+                    adbStatus.value = "Puerto $port: $diag· reintentando…"
                 }
             }.apply { isDaemon = true }.start()
         }
@@ -240,15 +258,39 @@ object Priv {
             d.start(); Thread.sleep(4500); d.stop()
         }
         out.append("— mDNS connect AHORA —\n").append(if (mdns.isEmpty()) "(nada)" else mdns.joinToString(" ")).append("\n\n")
-        val cmds = listOf(
-            "ss -H -ltn" to "ss (LISTEN)",
-            "toybox netstat -ltn" to "netstat (LISTEN)",
-            "getprop | grep -iE 'adb|tls'" to "props adb",
-        )
-        for ((c, label) in cmds) {
-            val r = runCatching { exec("$c 2>&1 | grep -iE 'LISTEN|adb|tls|:3[0-9]{4}|:4[0-9]{4}|:5[0-9]{4}' | head -25") }.getOrNull()
-            out.append("— $label —\n").append((r?.out ?: "").ifBlank { "(vacío, rc=${r?.code})" }.take(700)).append("\n\n")
+        // Lista de puertos en LISTEN según el sistema (texto, para verlos).
+        val ssOut = runCatching { exec("ss -H -ltn 2>&1 | head -40") }.getOrNull()?.out ?: ""
+        out.append("— ss (LISTEN) —\n").append(ssOut.ifBlank { "(vacío)" }.take(600)).append("\n\n")
+        // Extrae los puertos (número tras el último ':') de cada línea en escucha.
+        val listenPorts = Regex(":(\\d{3,5})\\b").findAll(ssOut)
+            .map { it.groupValues[1].toInt() }.filter { it in 1024..65535 }.distinct().toList()
+        // PRUEBA DECISIVA: intenta el handshake ADB (sin tocar la conexión actual) a cada puerto en
+        // 127.0.0.1 y en la IP Wi‑Fi del equipo, para ver CUÁL acepta de verdad.
+        val wifiIps = com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()
+        out.append("— prueba de conexión ADB a cada puerto en escucha —\n")
+        if (listenPorts.isEmpty()) out.append("(sin puertos legibles)\n")
+        for (port in listenPorts.take(12)) {
+            val line = StringBuilder("$port: ")
+            for (h in linkedSetOf("127.0.0.1").apply { addAll(wifiIps) }) {
+                val probe = runCatching {
+                    val c = com.frtune.toolkit.adb.AdbConnection(h, port)
+                    try { c.connect(); "HANDSHAKE_OK" } finally { runCatching { c.close() } }
+                }.getOrElse { e ->
+                    val m = e.message ?: ""
+                    when {
+                        m.contains("ECONNREFUSED", true) || m.contains("refused", true) -> "rechazado"
+                        m.contains("ETIMEDOUT", true) || m.contains("timed", true) -> "timeout"
+                        m.contains("CNXN", true) || m.contains("inesperada", true) || m.contains("emparejado", true) -> "TCP_OK(sin adb)"
+                        m.contains("handshake", true) || m.contains("SSL", true) || m.contains("TLS", true) -> "TCP_OK(TLS)"
+                        else -> "TCP_OK?(${m.take(20)})"
+                    }
+                }
+                line.append("$h→$probe  ")
+            }
+            out.append(line).append('\n')
         }
+        val props = runCatching { exec("getprop | grep -iE 'adb|tls' | head -15") }.getOrNull()?.out ?: ""
+        out.append("\n— props adb —\n").append(props.ifBlank { "(vacío)" }.take(400))
         return out.toString().trim()
     }
 
