@@ -103,6 +103,13 @@ fun AccesoScreen() {
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Diagnóstico de conexión") }
+                    OutlinedButton(
+                        onClick = {
+                            adbMsg = "Diagnóstico avanzado…"
+                            job.run("Diagnóstico ADB…") { val d = io { Priv.adbSocketDiag() }; adbMsg = d }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Diagnóstico avanzado (con Shizuku/ADB)") }
                 } else {
                     OutlinedButton({ Priv.disconnectAdb(); adbMsg = "" }) { Text("Desconectar") }
                 }

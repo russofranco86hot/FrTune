@@ -212,6 +212,25 @@ object Priv {
         return sb.toString()
     }
 
+    /**
+     * Diagnóstico avanzado CON privilegio (Shizuku/root/ADB): ejecuta ss/netstat/getprop como shell
+     * para ver en qué dirección y puerto escucha adbd de verdad (lo que /proc no deja ver a la app).
+     */
+    fun adbSocketDiag(): String {
+        if (!privileged()) return "Necesita ADB o Shizuku activo. Primero pulsa «Conectar con Shizuku» (Shizuku ya está activo en tu teléfono)."
+        val out = StringBuilder()
+        val cmds = listOf(
+            "ss -H -ltn" to "ss (LISTEN)",
+            "toybox netstat -ltn" to "netstat (LISTEN)",
+            "getprop | grep -iE 'adb|tls'" to "props adb",
+        )
+        for ((c, label) in cmds) {
+            val r = runCatching { exec("$c 2>&1 | grep -iE 'LISTEN|adb|tls|:3[0-9]{4}|:4[0-9]{4}|:5[0-9]{4}' | head -25") }.getOrNull()
+            out.append("— $label —\n").append((r?.out ?: "").ifBlank { "(vacío, rc=${r?.code})" }.take(700)).append("\n\n")
+        }
+        return out.toString().trim()
+    }
+
     /** Decodifica "ipHex:portHex" de /proc/net/tcp (IPv4 little-endian) o tcp6 a "ip:puerto". */
     private fun decodeProcAddr(hex: String): String = runCatching {
         val p = hex.split(":"); val ipHex = p[0]; val port = p[1].toInt(16)
