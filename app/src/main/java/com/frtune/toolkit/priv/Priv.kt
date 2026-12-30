@@ -126,6 +126,53 @@ object Priv {
 
     fun clearAdbLog() { adbLog.value = "" }
 
+    /**
+     * Prueba concluyente: ¿puede FrTune conectarse por loopback a un socket PROPIO (mismo UID) y a uno
+     * de OTRO proceso? En Android 15+ la Protección de Red Local puede rechazar las conexiones a
+     * sockets de otro proceso aunque el puerto escuche. Esto lo demuestra sin ambigüedad.
+     */
+    fun localNetDiag(ctx: Context) {
+        Thread {
+            try {
+                val perm = runCatching {
+                    ctx.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                }.getOrDefault(false)
+                stat("— Diagnóstico de red local —")
+                stat("Permiso ACCESS_LOCAL_NETWORK: ${if (perm) "concedido" else "NO concedido"}")
+                stat("IPs de este equipo: ${com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4().joinToString(", ")}")
+
+                // 1) Socket PROPIO (mismo UID): levantamos un ServerSocket y nos conectamos a él.
+                runCatching {
+                    java.net.ServerSocket().use { ss ->
+                        ss.bind(java.net.InetSocketAddress("127.0.0.1", 0), 1)
+                        val p = ss.localPort
+                        val accepted = java.util.concurrent.atomic.AtomicBoolean(false)
+                        Thread { runCatching { ss.accept(); accepted.set(true) } }.apply { isDaemon = true }.start()
+                        val r = runCatching {
+                            java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", p), 1500) }
+                        }
+                        stat("A socket PROPIO (127.0.0.1:$p): ${if (r.isSuccess) "CONECTA ✓" else "falla: ${r.exceptionOrNull()?.message?.take(40)}"}")
+                    }
+                }.onFailure { stat("No pude crear el socket propio: ${it.message?.take(40)}") }
+
+                // 2) Sockets de OTRO proceso: puertos que escuchan ahora en 127.0.0.1 (no de FrTune).
+                stat("Buscando puertos que escuchan (otros procesos)…")
+                val open = scanOpenPorts("127.0.0.1").take(8)
+                if (open.isEmpty()) stat("No hallé puertos abiertos en 127.0.0.1.")
+                for (p in open) {
+                    val plano = runCatching {
+                        java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", p), 1500) }; true
+                    }.getOrDefault(false)
+                    stat("127.0.0.1:$p → connect simple: ${if (plano) "OK" else "rechazado"}")
+                }
+                stat("— Fin del diagnóstico. Copia el log y compártelo. —")
+            } catch (t: Throwable) {
+                stat("Diagnóstico interrumpido: ${t.javaClass.simpleName}")
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
     /** Objetivos de escaneo: loopback + IPs de LAN privada (192.168/10/172.16-31). Excluye VPN/CGNAT (100.64/10) y link-local, que ralentizan el barrido. */
     private fun scanTargets(): List<String> {
         val lan = com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4().filter { ip ->

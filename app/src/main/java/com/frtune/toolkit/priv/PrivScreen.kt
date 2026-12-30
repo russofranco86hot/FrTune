@@ -104,7 +104,10 @@ fun AccesoScreen() {
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Abrir permisos de FrTune (› Red local)") }
                     if (adbStatus.isNotEmpty()) Mono(adbStatus)
-                    OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.fillMaxWidth()) { Text("Detener") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.weight(1f)) { Text("Detener") }
+                        OutlinedButton({ Priv.localNetDiag(c) }, modifier = Modifier.weight(1f)) { Text("Diagnóstico red local") }
+                    }
                     if (adbLog.isNotEmpty()) {
                         Text("Registro (todo lo que pasó, para copiar y compartir):", color = Ash, style = MaterialTheme.typography.bodySmall)
                         Mono(adbLog)
