@@ -6,6 +6,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import com.frtune.toolkit.App
+import com.frtune.toolkit.adb.AdbConnection
 import com.frtune.toolkit.tools.Shell
 import com.frtune.toolkit.tools.ShellResult
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +27,9 @@ object Priv {
 
     val level = MutableStateFlow(PrivLevel.NONE)
     val shizukuInstalled = MutableStateFlow(false)
+    val adbConnected = MutableStateFlow(false)
 
+    @Volatile private var adb: AdbConnection? = null
     @Volatile private var service: IUserService? = null
     @Volatile private var binding = false
     @Volatile private var rootChecked = false
@@ -79,13 +82,28 @@ object Priv {
     private fun refresh() {
         level.value = when {
             rootOk -> PrivLevel.ROOT
-            service != null || hasShizukuPermission() -> PrivLevel.ADB
+            service != null || hasShizukuPermission() || adb != null -> PrivLevel.ADB
             else -> PrivLevel.NONE
         }
     }
 
     /** ¿Se puede actuar con privilegios ahora mismo? */
-    fun privileged() = rootOk || service != null
+    fun privileged() = rootOk || service != null || adb != null
+
+    /**
+     * Conecta a la «Depuración inalámbrica» de ESTE teléfono y usa esa sesión ADB como fuente de
+     * privilegios para toda la app (sin PC ni Shizuku). Hay que haber emparejado antes.
+     */
+    fun connectAdb(host: String, port: Int): Result<Unit> = runCatching {
+        adb?.let { runCatching { it.close() } }
+        val conn = AdbConnection(host, port)
+        conn.connect()
+        adb = conn; adbConnected.value = true; refresh()
+    }.onFailure { adb = null; adbConnected.value = false; refresh() }
+
+    fun disconnectAdb() {
+        adb?.let { runCatching { it.close() } }; adb = null; adbConnected.value = false; refresh()
+    }
 
     /** Pide permiso a Shizuku (requiere que la app Shizuku o el ADB inalámbrico estén activos). */
     fun requestShizuku() {
@@ -119,6 +137,14 @@ object Priv {
             val nl = r.indexOf('\n')
             ShellResult(r.substring(0, nl).toIntOrNull() ?: 0, if (nl < 0) "" else r.substring(nl + 1))
         }.getOrElse { ShellResult(127, "Shizuku: ${it.message}") }
+        adb?.let { conn ->
+            return runCatching {
+                val out = conn.shell("($cmd) 2>&1; echo __RC=$?")
+                val idx = out.lastIndexOf("__RC=")
+                val code = if (idx >= 0) out.substring(idx + 5).trim().toIntOrNull() ?: 0 else 0
+                ShellResult(code, if (idx >= 0) out.substring(0, idx).trimEnd('\n') else out)
+            }.getOrElse { adb = null; adbConnected.value = false; refresh(); ShellResult(127, "ADB inalámbrico caído: ${it.message}") }
+        }
         return Shell.run(cmd, timeout.toLong())
     }
 

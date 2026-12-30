@@ -4,9 +4,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
@@ -16,18 +14,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.frtune.toolkit.adb.AdbDiscovery
+import com.frtune.toolkit.adb.AdbPrefs
+import com.frtune.toolkit.adb.DiscoverPanel
 import com.frtune.toolkit.ui.*
 
 @Composable
 fun AccesoScreen() {
-    val c = LocalContext(); val job = rememberJob()
+    val c = LocalContext(); val job = rememberJob(); val nav = LocalNav.current
     val level by Priv.level.collectAsStateWithLifecycle()
     val shizuku by Priv.shizukuInstalled.collectAsStateWithLifecycle()
+    val adbOn by Priv.adbConnected.collectAsStateWithLifecycle()
+    var host by remember { mutableStateOf(AdbPrefs.host(c)) }
+    var cport by remember { mutableStateOf(AdbPrefs.connPort(c)) }
+    var adbMsg by remember { mutableStateOf("") }
     val granted by onResumeValue { Priv.SELF_PERMS.map { it to (c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED) } }
     val priv = level != PrivLevel.NONE
 
@@ -55,7 +59,32 @@ fun AccesoScreen() {
                     Button({ Priv.detectShizukuApp(); Priv.requestShizuku(); c.toast("Si Shizuku está activo, concede el permiso") }) { Text("Conectar con Shizuku") }
                     OutlinedButton({ c.open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }) { Text("Opciones de desarrollador") }
                 }
-                if (!shizuku) Text("¿No tienes Shizuku? Instálalo desde su web oficial, o espera al ADB local integrado de FrTune.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                if (!shizuku) Text("¿No tienes Shizuku? Usa el «ADB inalámbrico de FrTune» de aquí abajo: no necesita Shizuku ni PC.", color = Ash, style = MaterialTheme.typography.bodySmall)
+            }
+
+            if (level != PrivLevel.ROOT) Panel(if (adbOn) "✅ ADB inalámbrico activo (este teléfono)" else "ADB inalámbrico de FrTune (este teléfono, sin PC)") {
+                Text("Da privilegios de ADB a TODA la app conectándose a la «Depuración inalámbrica» de este mismo teléfono. Primero empareja una vez; luego conéctate al puerto de depuración (el de la pantalla principal de Depuración inalámbrica).", color = Ash)
+                if (!adbOn) {
+                    Item("1 · Emparejar (una vez)", "Abre la pantalla de emparejar ADB") { nav?.navigate("pair") }
+                    DiscoverPanel(AdbDiscovery.CONNECT) { h, p -> host = h; cport = p.toString() }
+                    Field(host, { host = it }, "IP de este teléfono (p. ej. 192.168.1.33)")
+                    Field(cport, { cport = it.filter(Char::isDigit) }, "Puerto de depuración (el de la pantalla principal)")
+                    Button(
+                        enabled = host.isNotBlank() && cport.toIntOrNull() != null,
+                        onClick = {
+                            val p = cport.toIntOrNull() ?: return@Button
+                            adbMsg = "Conectando…"; AdbPrefs.saveHost(c, host.trim()); AdbPrefs.saveConnPort(c, cport)
+                            job.run("Conectando ADB…") {
+                                val r = io { Priv.connectAdb(host.trim(), p) }
+                                adbMsg = if (r.isSuccess) "✓ Conectado. FrTune ya tiene ADB." else "✗ ${r.exceptionOrNull()?.message ?: "falló"}"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Conectar y activar ADB") }
+                } else {
+                    OutlinedButton({ Priv.disconnectAdb(); adbMsg = "" }) { Text("Desconectar") }
+                }
+                if (adbMsg.isNotEmpty()) Mono(adbMsg)
             }
 
             Panel("Permisos de FrTune") {

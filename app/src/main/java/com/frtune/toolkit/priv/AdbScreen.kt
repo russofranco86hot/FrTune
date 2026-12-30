@@ -51,7 +51,7 @@ fun AdbConsoleScreen() {
         IconButton({ c.copy(log.joinToString("\n")) }) { Icon(Icons.Default.ContentCopy, "Copiar") }
         IconButton({ log.clear() }) { Icon(Icons.Default.Delete, "Limpiar") }
     }) {
-        val src = when (level) { PrivLevel.ROOT -> "root"; PrivLevel.ADB -> "ADB (Shizuku)"; else -> "shell normal (sin privilegios)" }
+        val src = when (level) { PrivLevel.ROOT -> "root"; PrivLevel.ADB -> if (Priv.adbConnected.value) "ADB inalámbrico" else "ADB (Shizuku)"; else -> "shell normal (sin privilegios)" }
         Panel("Origen de privilegios") {
             KeyValue("Ejecutando como", src)
             if (level == PrivLevel.NONE) Item("Activar ADB/root", "Ve a «Acceso» para conceder privilegios sin PC") { nav?.navigate("priv") }
