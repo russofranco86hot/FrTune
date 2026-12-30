@@ -111,6 +111,18 @@ object Priv {
         stopAutoAdb(); adb?.let { runCatching { it.close() } }; adb = null; adbConnected.value = false; refresh()
     }
 
+    /** Intenta el handshake ADB SIN tocar el estado compartido (seguro para usar en paralelo). Devuelve la conexión o null. */
+    private fun tryAdb(host: String, port: Int): AdbConnection? {
+        val conn = AdbConnection(host, port)
+        return try { conn.connect(); conn } catch (_: Throwable) { runCatching { conn.close() }; null }
+    }
+
+    /** Adopta una conexión ya establecida como la conexión ADB activa de la app. */
+    private fun adoptAdb(conn: AdbConnection) {
+        adb?.let { runCatching { it.close() } }
+        adb = conn; adbConnected.value = true; refresh()
+    }
+
     val adbStatus = MutableStateFlow("")
     /** Log ACUMULADO (no se borra) de la búsqueda/conexión ADB, para copiar y compartir completo. */
     val adbLog = MutableStateFlow("")
@@ -246,7 +258,21 @@ object Priv {
                 val lastErr = java.util.concurrent.ConcurrentHashMap<String, String>()
                 var rounds = 0
                 var lastLog = 0L
-                while (autoRunning && adb == null && System.currentTimeMillis() - started < 100_000) {
+                var deepDone = false
+                while (autoRunning && adb == null && System.currentTimeMillis() - started < 140_000) {
+                    // Tras ~12 s de fallar el puerto del mDNS, barrido PROFUNDO de la IP Wi-Fi con el
+                    // handshake ADB real: adbd escucha de verdad en un puerto alto aleatorio de la IP
+                    // Wi-Fi (lo vimos en `ss`), DISTINTO del que anuncia el mDNS. Se hace una sola vez.
+                    if (!deepDone && wifiIps.isNotEmpty() && System.currentTimeMillis() - started > 12_000) {
+                        deepDone = true
+                        stat("Barrido profundo de la IP Wi-Fi buscando adbd (puede tardar ~1 min)…")
+                        if (deepSweepWifiAdb(wifiIps)) {
+                            stat("✓ Conectado por barrido profundo. FrTune ya tiene ADB.")
+                            autoRunning = false; return@Thread
+                        }
+                        if (!autoRunning || adb != null) break
+                        stat("Barrido profundo sin éxito. Sigo insistiendo en el puerto del mDNS…")
+                    }
                     // Candidatos SOLO del mDNS (y de la propiedad del sistema, si existiera). El puerto que
                     // anuncia el mDNS hay que atacarlo AL INSTANTE y sin pausa (como Shizuku): adbd lo abre
                     // en una ventana breve tras anunciarlo. Nada de escaneo previo (solo hallaba sockets
@@ -303,6 +329,40 @@ object Priv {
                 runCatching { selfMdns?.stop() }; selfMdns = null
             }
         }.apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Barrido PROFUNDO: prueba el handshake ADB real (tryAdb, sin tocar estado compartido) en cada
+     * puerto de la(s) IP(s) Wi‑Fi del equipo, en paralelo (semáforo de 40). El primero que complete el
+     * handshake es adbd y lo adoptamos. Cerrado = rechazo instantáneo, así que es viable barrer todo.
+     */
+    private fun deepSweepWifiAdb(ips: List<String>): Boolean {
+        if (adb != null || ips.isEmpty()) return adb != null
+        val found = java.util.concurrent.atomic.AtomicReference<AdbConnection?>(null)
+        val sem = java.util.concurrent.Semaphore(40)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(40)
+        try {
+            outer@ for (ip in ips) {
+                for (p in 1024..65535) {
+                    if (!autoRunning || adb != null || found.get() != null) break@outer
+                    if (!sem.tryAcquire(2, TimeUnit.SECONDS)) { if (!autoRunning) break@outer else continue }
+                    pool.execute {
+                        try {
+                            if (!autoRunning || adb != null || found.get() != null) return@execute
+                            val c = tryAdb(ip, p)
+                            if (c != null && !found.compareAndSet(null, c)) runCatching { c.close() }
+                        } catch (_: Throwable) {} finally { sem.release() }
+                    }
+                }
+            }
+            pool.shutdown()
+            pool.awaitTermination(90, TimeUnit.SECONDS)
+        } catch (_: Throwable) {
+        } finally { runCatching { pool.shutdownNow() } }
+        val c = found.get()
+        if (c != null && adb == null) { adoptAdb(c); return true }
+        runCatching { c?.close() }
+        return adb != null
     }
 
     @Volatile private var scanning = false
