@@ -36,6 +36,17 @@ EOF
 }
 
 cd "$ROOT"
+# Alinear a 16 KB (necesario en kernels con páginas de 16KB, p.ej. S25/Android 15+).
+python3 - "$ROOT/proot/src/GNUmakefile" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+if 'max-page-size=16384' not in s:
+    s=s.replace('LDFLAGS  += -Wl,-z,noexecstack\n',
+                'LDFLAGS  += -Wl,-z,noexecstack\nLDFLAGS  += -Wl,-z,max-page-size=16384,-z,common-page-size=16384\n',1)
+    s=s.replace(',-Ttext=$(LOADER_ADDRESS$1),-z,noexecstack',
+                ',-Ttext=$(LOADER_ADDRESS$1),-z,noexecstack,-z,max-page-size=16384')
+    open(p,'w').write(s)
+PY
 build arm64-v8a   aarch64-linux-android      aarch64-linux-gnu
 build armeabi-v7a armv7a-linux-androideabi   arm-linux-gnueabihf
 build x86_64      x86_64-linux-android       x86_64-linux-gnu    HAS_LOADER_32BIT=

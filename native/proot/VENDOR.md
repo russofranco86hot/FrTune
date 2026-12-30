@@ -9,6 +9,11 @@ quedar en nativeLibraryDir (ejecutable bajo W^X); requieren android:extractNativ
 - talloc (samba): https://github.com/samba-team/samba  (lib/talloc 2.6.0, lib/replace) commit aa48005e9185dadc51afeac8edbef54c2e6d3543
 - talloc se compila con un replace.h mínimo propio (shim/replace.h) sobre bionic.
 
+## Páginas de 16 KB
+Los ELF se enlazan con max-page-size=16384 (segmentos alineados a 16 KB) para
+funcionar en kernels con páginas de 16 KB (móviles 2024+ como Galaxy S25 / Android 15+)
+y también en los de 4 KB. Sin esto, el loader inyectado por proot segfaultea (signal 11).
+
 ## Reproducir
 1. git clone proot y samba (sparse: lib/talloc lib/replace) junto a este script.
 2. Instalar binutils cruzados GNU: binutils-aarch64-linux-gnu, binutils-arm-linux-gnueabihf,
