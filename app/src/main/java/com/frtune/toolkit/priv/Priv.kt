@@ -194,10 +194,34 @@ object Priv {
         // 3) Bind de prueba al puerto descubierto (entender el bind-check de Shizuku en este equipo)
         if (discoveredPort in 1..65535) {
             val b = runCatching { java.net.ServerSocket().use { it.bind(java.net.InetSocketAddress("127.0.0.1", discoveredPort), 1) } }
-            sb.append("bind 127.0.0.1:$discoveredPort: ").append(if (b.isSuccess) "LIBRE (nada escucha)" else "ocupado/err (${b.exceptionOrNull()?.message?.take(40)})")
+            sb.append("bind 127.0.0.1:$discoveredPort: ").append(if (b.isSuccess) "LIBRE (nada escucha)" else "ocupado/err (${b.exceptionOrNull()?.message?.take(40)})").append('\n')
         }
+        // 4) Sockets en LISTEN del sistema (/proc/net/tcp*): ¿en qué dirección escucha adbd de verdad?
+        var total = 0; val match = StringBuilder()
+        for (f in listOf("/proc/net/tcp", "/proc/net/tcp6")) runCatching {
+            java.io.File(f).readLines().drop(1).forEach { ln ->
+                val c = ln.trim().split(Regex("\\s+"))
+                if (c.size > 3 && c[3] == "0A") { // 0A = LISTEN
+                    total++
+                    val a = decodeProcAddr(c[1])
+                    if (discoveredPort > 0 && a.endsWith(":$discoveredPort")) match.append("$a ")
+                }
+            }
+        }
+        sb.append("LISTEN visibles=$total · puerto $discoveredPort en: ").append(if (match.isEmpty()) "(no visible)" else match)
         return sb.toString()
     }
+
+    /** Decodifica "ipHex:portHex" de /proc/net/tcp (IPv4 little-endian) o tcp6 a "ip:puerto". */
+    private fun decodeProcAddr(hex: String): String = runCatching {
+        val p = hex.split(":"); val ipHex = p[0]; val port = p[1].toInt(16)
+        val ip = if (ipHex.length == 8)
+            (0..3).map { ipHex.substring(it * 2, it * 2 + 2).toInt(16) }.reversed().joinToString(".")
+        else if (ipHex == "00000000000000000000000001000000") "::1"
+        else if (ipHex.all { it == '0' }) "::"
+        else "ipv6"
+        "$ip:$port"
+    }.getOrDefault(hex)
 
     /**
      * Mantiene el descubrimiento mDNS y lo reinicia cada 3 s: NsdManager resuelve una sola vez, así
