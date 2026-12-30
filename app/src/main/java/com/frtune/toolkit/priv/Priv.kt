@@ -155,63 +155,49 @@ object Priv {
         autoRunning = true
         val started = System.currentTimeMillis()
         val wifiIps = scanTargets().filter { it != "127.0.0.1" }  // LAN privada, sin VPN/CGNAT
+        // El mDNS anuncia el puerto ~1 s ANTES de que adbd empiece a escuchar (carrera announce-before-
+        // listen) y adbd rota el puerto. Un connect de prueba previo (escaneo) "quema" el puerto. La vía
+        // que funciona (como Shizuku) es INSISTIR con el handshake REAL sobre los puertos anunciados, de
+        // forma continua, hasta pillar el instante en que adbd acepta y completa el CNXN/STLS/TLS.
+        val candidates = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
         val mdns = com.frtune.toolkit.adb.AdbMdns(app, com.frtune.toolkit.adb.AdbMdns.TLS_CONNECT) { port ->
-            if (!autoRunning || adb != null || port !in 1..65535 || attempting) return@AdbMdns
-            attempting = true
-            stat("Puerto vivo $port: conectando…")
-            Thread {
-                // Shizuku conecta a 127.0.0.1; pero en este equipo el ss mostró a adbd ligado a la IP
-                // Wi‑Fi, así que probamos loopback Y las IPs Wi‑Fi del propio teléfono. Un reintento
-                // breve por si el listener tarda un instante en levantar tras anunciarse.
-                val hosts = linkedSetOf("127.0.0.1").apply { addAll(wifiIps) }
-                var okHost: String? = null
-                val diag = StringBuilder()
-                outer@ for (attempt in 0..1) {
-                    for (h in hosts) {
-                        if (!autoRunning || adb != null) break@outer
-                        val r = connectAdb(h, port)
-                        if (r.isSuccess) { okHost = h; break@outer }
-                        if (attempt == 0) {
-                            val msg = (r.exceptionOrNull()?.message ?: "?").let {
-                                when {
-                                    it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "rechazado"
-                                    it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "timeout"
-                                    it.contains("unreachable", true) -> "inalcanzable"
-                                    else -> it.take(30)
-                                }
-                            }
-                            diag.append("$h→$msg ")
-                        }
-                    }
-                    if (okHost == null) runCatching { Thread.sleep(300) }
-                }
-                attempting = false
-                if (okHost != null) {
-                    stat("✓ Conectado ($okHost:$port). FrTune ya tiene ADB.")
-                    autoRunning = false; refresh(); stopAutoAdb()
-                } else {
-                    stat("Puerto $port: $diag· reintentando…")
-                }
-            }.apply { isDaemon = true }.start()
+            if (autoRunning && adb == null && port in 1..65535 && candidates.add(port))
+                stat("mDNS anunció puerto $port (lo reintentaré sin pausa)…")
         }
         selfMdns = mdns
         runCatching { mdns.start() }
-        // Vigilante: da unos segundos al mDNS; si no conecta, escanea los puertos abiertos de
-        // 127.0.0.1 y prueba ADB en cada uno (el mDNS de este Samsung anuncia un puerto fantasma).
         autoThread = Thread {
             try {
-                // Fase 1: esperar al mDNS unos 6 s.
-                while (autoRunning && adb == null && System.currentTimeMillis() - started < 6_000) {
-                    runCatching { Thread.sleep(300) }
+                val hosts = listOf("127.0.0.1") + wifiIps
+                var rounds = 0
+                var lastLog = 0L
+                while (autoRunning && adb == null && System.currentTimeMillis() - started < 90_000) {
+                    val ports = candidates.toList()
+                    if (ports.isEmpty()) { runCatching { Thread.sleep(200) }; continue }
+                    rounds++
+                    for (port in ports) {
+                        for (h in hosts) {
+                            if (!autoRunning || adb != null) break
+                            val r = connectAdb(h, port)
+                            if (r.isSuccess) {
+                                stat("✓ Conectado ($h:$port) tras $rounds rondas. FrTune ya tiene ADB.")
+                                autoRunning = false; refresh(); return@Thread
+                            }
+                        }
+                        if (!autoRunning || adb != null) break
+                    }
+                    // Resumen compacto cada ~3 s para no inundar el log.
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastLog > 3_000) {
+                        lastLog = nowMs
+                        stat("Insistiendo en puertos ${candidates.toSortedSet()} · ronda $rounds · ${(nowMs - started) / 1000}s")
+                    }
+                    runCatching { Thread.sleep(120) }
                 }
-                // Fase 2: escaneo de localhost + IP Wi‑Fi, en bucle, hasta conectar o agotar 80 s.
-                while (autoRunning && adb == null && System.currentTimeMillis() - started < 80_000) {
-                    if (runCatching { scanAndConnectLocalAdb() }.getOrDefault(false)) break
-                    runCatching { Thread.sleep(800) }
-                }
-                if (autoRunning && adb == null) {
-                    stat("No encontré adbd. Escaneo → ${lastScanInfo.ifBlank { "(sin datos)" }}. Verifica que «Depuración inalámbrica» siga activada y reintenta.")
-                }
+                if (autoRunning && adb == null) stat(
+                    "No conecté en 90 s. Puertos que anunció el mDNS: ${candidates.toSortedSet().ifEmpty { "(ninguno)" }}. " +
+                    "Verifica que «Depuración inalámbrica» siga activada y reintenta."
+                )
             } catch (t: Throwable) {
                 stat("Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta.")
             } finally {
