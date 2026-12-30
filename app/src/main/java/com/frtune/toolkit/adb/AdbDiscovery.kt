@@ -6,6 +6,8 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import java.net.InetSocketAddress
+import java.net.Socket
 
 /**
  * Descubre por mDNS los extremos ADB en la red local, para no teclear IP/puerto:
@@ -57,13 +59,29 @@ class AdbDiscovery(
                 override fun onResolveFailed(info: NsdServiceInfo, e: Int) {}
                 override fun onServiceResolved(info: NsdServiceInfo) {
                     val h = info.host?.hostAddress ?: return
-                    main.post { found[info.serviceName] = Found(info.serviceName, h, info.port); emit() }
+                    val port = info.port
+                    if (serviceType != CONNECT) { main.post { found[info.serviceName] = Found(info.serviceName, h, port); emit() }; return }
+                    // NsdManager resuelve puertos caducos cuando hay varios servicios adb (pairing+connect)
+                    // anunciados: verifica que algo ESCUCHE de verdad antes de ofrecer el extremo (como Shizuku).
+                    Thread {
+                        val live = liveHost(port, h)
+                        if (live != null) main.post { found[info.serviceName] = Found(info.serviceName, live, port); emit() }
+                        else main.post { found.remove(info.serviceName); emit() }
+                    }.apply { isDaemon = true }.start()
                 }
             })
         }
     }
 
     private fun emit() = onChange(found.values.toList())
+
+    /** Devuelve el host (loopback preferido) donde algo escucha en [port], o null si ninguno. */
+    private fun liveHost(port: Int, resolved: String): String? {
+        for (h in listOf("127.0.0.1", resolved)) {
+            if (runCatching { Socket().use { it.connect(InetSocketAddress(h, port), 400); true } }.getOrDefault(false)) return h
+        }
+        return null
+    }
 
     companion object {
         const val PAIRING = "_adb-tls-pairing._tcp"
