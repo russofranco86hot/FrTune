@@ -179,20 +179,25 @@ object Priv {
         // Vigilante: da unos segundos al mDNS; si no conecta, escanea los puertos abiertos de
         // 127.0.0.1 y prueba ADB en cada uno (el mDNS de este Samsung anuncia un puerto fantasma).
         autoThread = Thread {
-            // Fase 1: esperar al mDNS unos 6 s.
-            while (autoRunning && adb == null && System.currentTimeMillis() - started < 6_000) {
-                runCatching { Thread.sleep(300) }
+            try {
+                // Fase 1: esperar al mDNS unos 6 s.
+                while (autoRunning && adb == null && System.currentTimeMillis() - started < 6_000) {
+                    runCatching { Thread.sleep(300) }
+                }
+                // Fase 2: escaneo de localhost + IP Wi‑Fi, en bucle, hasta conectar o agotar 80 s.
+                while (autoRunning && adb == null && System.currentTimeMillis() - started < 80_000) {
+                    if (runCatching { scanAndConnectLocalAdb() }.getOrDefault(false)) break
+                    runCatching { Thread.sleep(800) }
+                }
+                if (autoRunning && adb == null) {
+                    adbStatus.value = "No encontré el puerto de adbd. Asegúrate de haber emparejado y de que «Depuración inalámbrica» siga activada, y reintenta."
+                }
+            } catch (t: Throwable) {
+                adbStatus.value = "Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta."
+            } finally {
+                autoRunning = false
+                runCatching { selfMdns?.stop() }; selfMdns = null
             }
-            // Fase 2: escaneo de localhost, en bucle, hasta conectar o agotar 70 s.
-            while (autoRunning && adb == null && System.currentTimeMillis() - started < 70_000) {
-                if (scanAndConnectLocalAdb()) break
-                runCatching { Thread.sleep(800) }
-            }
-            if (autoRunning && adb == null) {
-                adbStatus.value = "No encontré el puerto de adbd. Asegúrate de haber emparejado y de que «Depuración inalámbrica» siga activada, y reintenta."
-            }
-            autoRunning = false
-            runCatching { selfMdns?.stop() }; selfMdns = null
         }.apply { isDaemon = true; start() }
     }
 
@@ -244,23 +249,28 @@ object Priv {
         } finally { scanning = false }
     }
 
-    /** Barrido paralelo de puertos abiertos (TCP connect) de un host. Rápido: cerrado = rechazo instantáneo. */
+    /**
+     * Barrido paralelo de puertos abiertos (TCP connect) de un host. Un semáforo limita los sockets
+     * SIMULTÁNEOS a 60 (y frena la cola) para no agotar descriptores ni memoria: antes abría
+     * demasiados a la vez y la app se cerraba. Cerrado = rechazo instantáneo, así que es rápido.
+     */
     private fun scanOpenPorts(host: String): List<Int> {
         val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(96)
+        val sem = java.util.concurrent.Semaphore(60)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(60)
         try {
             for (p in 1024..65535) {
                 if (!autoRunning) break
+                if (!sem.tryAcquire(2, TimeUnit.SECONDS)) { if (!autoRunning) break else continue }
                 pool.execute {
-                    if (!autoRunning) return@execute
                     try {
-                        java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, p), 200) }
-                        open.add(p)
-                    } catch (_: Throwable) {}
+                        if (autoRunning) java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, p), 160); open.add(p) }
+                    } catch (_: Throwable) {} finally { sem.release() }
                 }
             }
             pool.shutdown()
-            pool.awaitTermination(40, TimeUnit.SECONDS)
+            pool.awaitTermination(45, TimeUnit.SECONDS)
+        } catch (_: Throwable) {
         } finally { runCatching { pool.shutdownNow() } }
         return open.sorted()
     }
