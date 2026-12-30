@@ -167,40 +167,69 @@ object Priv {
         selfMdns = mdns
         runCatching { mdns.start() }
         autoThread = Thread {
+            val probe = java.util.concurrent.Executors.newCachedThreadPool()
             try {
                 val hosts = listOf("127.0.0.1") + wifiIps
+                val lastErr = java.util.concurrent.ConcurrentHashMap<String, String>()
                 var rounds = 0
                 var lastLog = 0L
-                while (autoRunning && adb == null && System.currentTimeMillis() - started < 90_000) {
+                var lastScanAt = 0L
+                while (autoRunning && adb == null && System.currentTimeMillis() - started < 100_000) {
+                    // Siembra candidatos: además de lo que anuncia el mDNS, los puertos que SÍ escuchan
+                    // en 127.0.0.1 (escaneo ligero de loopback cada ~12 s; el mDNS da puertos fantasma).
+                    val nowMs0 = System.currentTimeMillis()
+                    if (nowMs0 - lastScanAt > 12_000) {
+                        lastScanAt = nowMs0
+                        stat("Buscando puertos que escuchan en este equipo…")
+                        scanOpenPorts("127.0.0.1").forEach { candidates.add(it) }
+                    }
                     val ports = candidates.toList()
                     if (ports.isEmpty()) { runCatching { Thread.sleep(200) }; continue }
                     rounds++
                     for (port in ports) {
                         for (h in hosts) {
                             if (!autoRunning || adb != null) break
-                            val r = connectAdb(h, port)
-                            if (r.isSuccess) {
+                            // Tope 2,5 s por intento: un puerto no-ADB abierto (p. ej. 8000) no debe
+                            // bloquear la ronda esperando su soTimeout largo.
+                            val fut = probe.submit<Pair<Boolean, String>> {
+                                val r = connectAdb(h, port)
+                                val m = r.exceptionOrNull()?.message ?: ""
+                                val code = when {
+                                    r.isSuccess -> "OK"
+                                    m.contains("ECONNREFUSED", true) || m.contains("refused", true) -> "rech"
+                                    m.contains("ETIMEDOUT", true) || m.contains("timed", true) -> "t.out"
+                                    m.contains("handshake", true) || m.contains("SSL", true) || m.contains("TLS", true) || m.contains("trust", true) || m.contains("cert", true) || m.contains("emparejad", true) -> "TLS"
+                                    m.contains("inesperada", true) || m.contains("0x") -> "resp≠adb"
+                                    m.contains("reset", true) -> "reset"
+                                    else -> "err"
+                                }
+                                r.isSuccess to code
+                            }
+                            val res = runCatching { fut.get(2500, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false to "mudo" }
+                            if (res.first) {
                                 stat("✓ Conectado ($h:$port) tras $rounds rondas. FrTune ya tiene ADB.")
                                 autoRunning = false; refresh(); return@Thread
                             }
+                            lastErr["$h:$port"] = res.second
                         }
                         if (!autoRunning || adb != null) break
                     }
-                    // Resumen compacto cada ~3 s para no inundar el log.
                     val nowMs = System.currentTimeMillis()
                     if (nowMs - lastLog > 3_000) {
                         lastLog = nowMs
-                        stat("Insistiendo en puertos ${candidates.toSortedSet()} · ronda $rounds · ${(nowMs - started) / 1000}s")
+                        val resumen = lastErr.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" }
+                        stat("Ronda $rounds · ${(nowMs - started) / 1000}s · $resumen")
                     }
                     runCatching { Thread.sleep(120) }
                 }
-                if (autoRunning && adb == null) stat(
-                    "No conecté en 90 s. Puertos que anunció el mDNS: ${candidates.toSortedSet().ifEmpty { "(ninguno)" }}. " +
-                    "Verifica que «Depuración inalámbrica» siga activada y reintenta."
-                )
+                if (autoRunning && adb == null) {
+                    val resumen = lastErr.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" }
+                    stat("No conecté en 100 s. Último resultado por puerto → $resumen · Verifica que «Depuración inalámbrica» siga activada y reintenta.")
+                }
             } catch (t: Throwable) {
                 stat("Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta.")
             } finally {
+                runCatching { probe.shutdownNow() }
                 autoRunning = false
                 runCatching { selfMdns?.stop() }; selfMdns = null
             }
