@@ -6,6 +6,9 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
 
 /**
  * Descubre por mDNS los extremos ADB en la red local, para no teclear IP/puerto:
@@ -57,13 +60,33 @@ class AdbDiscovery(
                 override fun onResolveFailed(info: NsdServiceInfo, e: Int) {}
                 override fun onServiceResolved(info: NsdServiceInfo) {
                     val h = info.host?.hostAddress ?: return
-                    main.post { found[info.serviceName] = Found(info.serviceName, h, info.port); emit() }
+                    val port = info.port
+                    if (serviceType != CONNECT) { main.post { found[info.serviceName] = Found(info.serviceName, h, port); emit() }; return }
+                    // Réplica exacta de Shizuku (AdbMdns.onServiceResolved): el extremo debe ser de ESTE
+                    // dispositivo y algo debe escuchar ya en 127.0.0.1:puerto. El puerto que muestra la
+                    // pantalla (cara Wi‑Fi) no acepta conexiones locales; este filtro halla el de loopback.
+                    Thread {
+                        if (isLocalAddress(h) && isListening(port))
+                            main.post { found[info.serviceName] = Found(info.serviceName, "127.0.0.1", port); emit() }
+                        else main.post { found.remove(info.serviceName); emit() }
+                    }.apply { isDaemon = true }.start()
                 }
             })
         }
     }
 
     private fun emit() = onChange(found.values.toList())
+
+    /** ¿Algo escucha en 127.0.0.1:[port]? Sin conectar: si el bind de prueba falla, está ocupado. */
+    private fun isListening(port: Int): Boolean =
+        runCatching { ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", port), 1); false } }.getOrDefault(true)
+
+    /** ¿La dirección resuelta pertenece a una interfaz de ESTE teléfono? (descarta otros dispositivos). */
+    private fun isLocalAddress(addr: String): Boolean = runCatching {
+        NetworkInterface.getNetworkInterfaces().asSequence().any { ni ->
+            ni.inetAddresses.asSequence().any { it.hostAddress == addr }
+        }
+    }.getOrDefault(true)
 
     companion object {
         const val PAIRING = "_adb-tls-pairing._tcp"
