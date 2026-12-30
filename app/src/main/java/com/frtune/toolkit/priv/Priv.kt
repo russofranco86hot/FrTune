@@ -354,11 +354,35 @@ object Priv {
         return exec(cmd, 20)
     }
 
+    /**
+     * Concede a FrTune el permiso de red local (Android 16/17 Local Network Protection). Sin él, la
+     * app NO puede conectar a sockets de otros procesos (ni adbd en 127.0.0.1): todo da «rechazado».
+     * Se concede con privilegio (Shizuku/ADB/root) y PERSISTE, así después la auto‑conexión funciona
+     * sola. Verifica el estado tras concederlo.
+     */
+    fun grantLocalNetwork(): String {
+        if (!privileged()) return "Necesita Shizuku/ADB/root activo. Conéctalo primero (p. ej. «Conectar con Shizuku»)."
+        val perm = "android.permission.ACCESS_LOCAL_NETWORK"
+        val r = grantSelf(perm)
+        // appops como respaldo por si el equipo lo gestiona por operación.
+        val op = runCatching { exec("appops set $PKG ACCESS_LOCAL_NETWORK allow 2>&1; appops get $PKG ACCESS_LOCAL_NETWORK 2>&1", 15) }.getOrNull()
+        val check = runCatching {
+            exec("dumpsys package $PKG | grep -iE 'ACCESS_LOCAL_NETWORK' | head -4", 15)
+        }.getOrNull()?.out?.trim().orEmpty()
+        val sb = StringBuilder()
+        sb.append(if (r.code == 0) "pm grant OK." else "pm grant rc=${r.code}: ${r.out.take(140)}")
+        if (check.isNotBlank()) sb.append("\nEstado: ").append(check.take(200))
+        op?.out?.takeIf { it.isNotBlank() }?.let { sb.append("\nappops: ").append(it.take(120)) }
+        sb.append("\n\nAhora pulsa «Buscar y conectar automáticamente»: ya debería conectar en 127.0.0.1.")
+        return sb.toString()
+    }
+
     val SELF_PERMS = arrayOf(
         "android.permission.READ_LOGS",
         "android.permission.BATTERY_STATS",
         "android.permission.DUMP",
         "android.permission.PACKAGE_USAGE_STATS",
         "android.permission.WRITE_SECURE_SETTINGS",
+        "android.permission.ACCESS_LOCAL_NETWORK",
     )
 }

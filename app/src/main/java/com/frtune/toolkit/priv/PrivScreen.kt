@@ -77,7 +77,14 @@ fun AccesoScreen() {
                         onClick = { adbMsg = ""; lanLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK") },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Buscar y conectar automáticamente") }
-                    Text("Android 16 exige permiso de «acceso a la red local» para conectar a la depuración de este teléfono. Si aparece el aviso, concédelo. (Shizuku lo pide por lo mismo.)", color = Ash, style = MaterialTheme.typography.bodySmall)
+                    Text("Android 16/17 exige el permiso «acceso a la red local» para conectar a la depuración de este teléfono (sin él TODO da «rechazado», como confirmamos). Si tienes Shizuku o ADB activo, concédelo con el botón de abajo: queda permanente y luego la conexión funciona sola.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = {
+                            adbMsg = "Concediendo acceso a red local…"
+                            job.run("Permiso red local…") { val d = io { Priv.grantLocalNetwork() }; adbMsg = d }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Permitir acceso a red local (con Shizuku/ADB)") }
                     if (adbStatus.isNotEmpty()) Mono(adbStatus)
                     OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.fillMaxWidth()) { Text("Detener") }
                     Text("— o a mano —", color = Ash, style = MaterialTheme.typography.bodySmall)
