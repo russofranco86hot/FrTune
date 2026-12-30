@@ -134,8 +134,12 @@ object Priv {
                 if (ep != null) {
                     attempting = true
                     Thread {
-                        var ok = connectAdb("127.0.0.1", ep.port).isSuccess
-                        if (!ok && ep.host != "127.0.0.1") ok = connectAdb(ep.host, ep.port).isSuccess
+                        // adb_wifi se liga SOLO a localhost (LocalDeX/AOSP). En Android reciente suele ser
+                        // el loopback IPv6 ::1, no 127.0.0.1 (por eso IPv4 da ECONNREFUSED). Probamos ambos.
+                        var ok = false
+                        for (h in linkedSetOf("127.0.0.1", "::1", ep.host)) {
+                            if (connectAdb(h, ep.port).isSuccess) { ok = true; break }
+                        }
                         attempting = false
                         when {
                             ok -> { adbStatus.value = "✓ Conectado. FrTune ya tiene ADB."; stopAutoAdb() }
