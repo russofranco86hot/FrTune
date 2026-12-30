@@ -34,7 +34,12 @@ fun AccesoScreen() {
     val adbStatus by Priv.adbStatus.collectAsStateWithLifecycle()
     DisposableEffect(Unit) { onDispose { Priv.stopAutoAdb() } }
     // Android 16+ (Local Network Protection): pide acceso a la red local antes de conectar a adbd.
-    val lanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Priv.autoConnectAdb(c) }
+    // Con targetSdk 36 el sistema muestra el diálogo aquí mismo, SIN Shizuku.
+    val lanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) Priv.autoConnectAdb(c)
+        else Priv.adbStatus.value = "Permiso de red local denegado. Si Android ya no pregunta, pulsa «Abrir permisos de FrTune», activa «Red local», y vuelve a pulsar Buscar."
+    }
+    val lanGranted by onResumeValue { c.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED }
     var host by remember { mutableStateOf(AdbPrefs.host(c)) }
     var cport by remember { mutableStateOf(AdbPrefs.connPort(c)) }
     var adbMsg by remember { mutableStateOf("") }
@@ -74,17 +79,29 @@ fun AccesoScreen() {
                     Item("1 · Emparejar (una vez)", "Abre la pantalla de emparejar ADB") { nav?.navigate("pair") }
                     Text("2 · Deja abierta la «Depuración inalámbrica» en Ajustes (pantalla dividida) y pulsa aquí: FrTune detecta el puerto y se conecta al instante, antes de que caduque.", color = Ash, style = MaterialTheme.typography.bodySmall)
                     Button(
-                        onClick = { adbMsg = ""; lanLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Buscar y conectar automáticamente") }
-                    Text("Android 16/17 exige el permiso «acceso a la red local» para conectar a la depuración de este teléfono (sin él TODO da «rechazado», como confirmamos). Si tienes Shizuku o ADB activo, concédelo con el botón de abajo: queda permanente y luego la conexión funciona sola.", color = Ash, style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(
                         onClick = {
-                            adbMsg = "Concediendo acceso a red local…"
-                            job.run("Permiso red local…") { val d = io { Priv.grantLocalNetwork() }; adbMsg = d }
+                            adbMsg = ""
+                            // Sin Shizuku: si ya está el permiso, conecta; si no, lo pide al sistema.
+                            if (lanGranted) Priv.autoConnectAdb(c) else lanLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Permitir acceso a red local (con Shizuku/ADB)") }
+                    ) { Text("Buscar y conectar automáticamente") }
+                    Text(
+                        "Esto NO necesita Shizuku ni PC. Android 16/17 pide el permiso de «acceso a la red local» para conectar a la depuración de este teléfono (sin él todo da «rechazado»). Al pulsar arriba, el sistema te lo pregunta: concédelo y FrTune se conecta solo.",
+                        color = Ash, style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        if (lanGranted) "Permiso de red local: ✅ concedido." else "Permiso de red local: ⏳ pendiente. Si al pulsar Buscar no aparece el diálogo (porque ya lo rechazaste antes), actívalo aquí:",
+                        color = if (lanGranted) Good else Ash, style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (!lanGranted) OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                c.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", c.packageName, null)))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Abrir permisos de FrTune (› Red local)") }
                     if (adbStatus.isNotEmpty()) Mono(adbStatus)
                     OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.fillMaxWidth()) { Text("Detener") }
                     Text("— o a mano —", color = Ash, style = MaterialTheme.typography.bodySmall)
