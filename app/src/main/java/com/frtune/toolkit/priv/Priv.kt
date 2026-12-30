@@ -141,6 +141,10 @@ object Priv {
                 stat("— Diagnóstico de red local —")
                 stat("Permiso ACCESS_LOCAL_NETWORK: ${if (perm) "concedido" else "NO concedido"}")
                 stat("IPs de este equipo: ${com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4().joinToString(", ")}")
+                // Propiedades de puerto ADB (lo que lee Shizuku para conectar al puerto real).
+                stat("prop service.adb.tcp.port = '${getprop("service.adb.tcp.port")}'")
+                stat("prop persist.adb.tcp.port = '${getprop("persist.adb.tcp.port")}'")
+                stat("prop persist.adb.tls_server.enable = '${getprop("persist.adb.tls_server.enable")}'")
 
                 // 1) Socket PROPIO (mismo UID): levantamos un ServerSocket y nos conectamos a él.
                 runCatching {
@@ -185,6 +189,26 @@ object Priv {
     @Volatile private var selfMdns: com.frtune.toolkit.adb.AdbMdns? = null
     @Volatile private var attempting = false
 
+    /** Lee una propiedad del sistema con `getprop` (no necesita permisos). "" si no existe o falla. */
+    fun getprop(name: String): String = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("getprop", name))
+        val v = p.inputStream.bufferedReader().readText().trim()
+        p.waitFor()
+        v
+    }.getOrDefault("")
+
+    /**
+     * Puerto REAL de adbd leído de las propiedades del sistema, igual que el `getAdbTcpPort()` de
+     * Shizuku. Es el puerto estable de conexión (no el fantasma que anuncia el mDNS). -1 si no está.
+     */
+    fun adbTcpPortFromProps(): Int {
+        for (k in arrayOf("service.adb.tcp.port", "persist.adb.tcp.port")) {
+            val n = getprop(k).toIntOrNull()
+            if (n != null && n in 1..65535) return n
+        }
+        return -1
+    }
+
     /**
      * Conecta ADB a ESTE teléfono replicando EXACTO el flujo de Shizuku (INICIAR):
      *  1. Descubre `_adb-tls-connect._tcp` por NsdManager.
@@ -207,6 +231,8 @@ object Priv {
         // que funciona (como Shizuku) es INSISTIR con el handshake REAL sobre los puertos anunciados, de
         // forma continua, hasta pillar el instante en que adbd acepta y completa el CNXN/STLS/TLS.
         val candidates = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+        // Fuente PRIMARIA (como Shizuku): el puerto real de adbd en las propiedades del sistema.
+        adbTcpPortFromProps().takeIf { it > 0 }?.let { candidates.add(it); stat("Puerto real de propiedad del sistema: $it") }
         val mdns = com.frtune.toolkit.adb.AdbMdns(app, com.frtune.toolkit.adb.AdbMdns.TLS_CONNECT) { port ->
             if (autoRunning && adb == null && port in 1..65535 && candidates.add(port))
                 stat("mDNS anunció puerto $port (lo reintentaré sin pausa)…")
@@ -225,6 +251,8 @@ object Priv {
                     // Siembra candidatos: además de lo que anuncia el mDNS, los puertos que SÍ escuchan
                     // en 127.0.0.1 (escaneo ligero de loopback cada ~12 s; el mDNS da puertos fantasma).
                     val nowMs0 = System.currentTimeMillis()
+                    // Re-lee el puerto real de propiedad (puede aparecer/cambiar al (re)activar la depuración).
+                    adbTcpPortFromProps().takeIf { it > 0 }?.let { candidates.add(it) }
                     if (nowMs0 - lastScanAt > 12_000) {
                         lastScanAt = nowMs0
                         stat("Buscando puertos que escuchan en este equipo…")
