@@ -32,6 +32,7 @@ fun AccesoScreen() {
     val shizuku by Priv.shizukuInstalled.collectAsStateWithLifecycle()
     val adbOn by Priv.adbConnected.collectAsStateWithLifecycle()
     val adbStatus by Priv.adbStatus.collectAsStateWithLifecycle()
+    val adbLog by Priv.adbLog.collectAsStateWithLifecycle()
     DisposableEffect(Unit) { onDispose { Priv.stopAutoAdb() } }
     // Android 16+ (Local Network Protection): pide acceso a la red local antes de conectar a adbd.
     // Con targetSdk 36 el sistema muestra el diálogo aquí mismo, SIN Shizuku.
@@ -104,6 +105,22 @@ fun AccesoScreen() {
                     ) { Text("Abrir permisos de FrTune (› Red local)") }
                     if (adbStatus.isNotEmpty()) Mono(adbStatus)
                     OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.fillMaxWidth()) { Text("Detener") }
+                    if (adbLog.isNotEmpty()) {
+                        Text("Registro (todo lo que pasó, para copiar y compartir):", color = Ash, style = MaterialTheme.typography.bodySmall)
+                        Mono(adbLog)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        val cb = c.getSystemService(android.content.ClipboardManager::class.java)
+                                        cb.setPrimaryClip(android.content.ClipData.newPlainText("FrTune ADB log", adbLog))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Copiar log") }
+                            OutlinedButton({ Priv.clearAdbLog() }, modifier = Modifier.weight(1f)) { Text("Limpiar log") }
+                        }
+                    }
                     Text("— o a mano —", color = Ash, style = MaterialTheme.typography.bodySmall)
                     DiscoverPanel(AdbDiscovery.CONNECT) { h, p -> host = h; cport = p.toString() }
                     Field(host, { host = it }, "IP de este teléfono (p. ej. 192.168.1.33)")

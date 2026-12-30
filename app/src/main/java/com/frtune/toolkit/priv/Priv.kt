@@ -112,8 +112,28 @@ object Priv {
     }
 
     val adbStatus = MutableStateFlow("")
+    /** Log ACUMULADO (no se borra) de la búsqueda/conexión ADB, para copiar y compartir completo. */
+    val adbLog = MutableStateFlow("")
     @Volatile private var autoThread: Thread? = null
     @Volatile private var autoRunning = false
+
+    /** Pone la línea en vivo (adbStatus) y la añade al log acumulado con hora. */
+    private fun stat(s: String) {
+        adbStatus.value = s
+        val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        adbLog.value = (adbLog.value + "[$t] " + s + "\n").takeLast(8000)
+    }
+
+    fun clearAdbLog() { adbLog.value = "" }
+
+    /** Objetivos de escaneo: loopback + IPs de LAN privada (192.168/10/172.16-31). Excluye VPN/CGNAT (100.64/10) y link-local, que ralentizan el barrido. */
+    private fun scanTargets(): List<String> {
+        val lan = com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4().filter { ip ->
+            ip.startsWith("192.168.") || ip.startsWith("10.") ||
+                (ip.startsWith("172.") && ip.substringAfter("172.").substringBefore(".").toIntOrNull()?.let { it in 16..31 } == true)
+        }
+        return (listOf("127.0.0.1") + lan).distinct()
+    }
 
     @Volatile private var selfMdns: com.frtune.toolkit.adb.AdbMdns? = null
     @Volatile private var attempting = false
@@ -128,17 +148,17 @@ object Priv {
      * El descubrimiento sigue vivo: adbd rota el puerto, y en cuanto anuncia uno válido se intenta.
      */
     fun autoConnectAdb(ctx: Context) {
-        if (adb != null) { adbStatus.value = "✓ Ya conectado"; return }
+        if (adb != null) { stat("✓ Ya conectado"); return }
         stopAutoAdb()
-        adbStatus.value = "Buscando el puerto de depuración de este equipo…"
+        stat("Buscando el puerto de depuración de este equipo…")
         val app = ctx.applicationContext
         autoRunning = true
         val started = System.currentTimeMillis()
-        val wifiIps = com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()
+        val wifiIps = scanTargets().filter { it != "127.0.0.1" }  // LAN privada, sin VPN/CGNAT
         val mdns = com.frtune.toolkit.adb.AdbMdns(app, com.frtune.toolkit.adb.AdbMdns.TLS_CONNECT) { port ->
             if (!autoRunning || adb != null || port !in 1..65535 || attempting) return@AdbMdns
             attempting = true
-            adbStatus.value = "Puerto vivo $port: conectando…"
+            stat("Puerto vivo $port: conectando…")
             Thread {
                 // Shizuku conecta a 127.0.0.1; pero en este equipo el ss mostró a adbd ligado a la IP
                 // Wi‑Fi, así que probamos loopback Y las IPs Wi‑Fi del propio teléfono. Un reintento
@@ -167,10 +187,10 @@ object Priv {
                 }
                 attempting = false
                 if (okHost != null) {
-                    adbStatus.value = "✓ Conectado ($okHost:$port). FrTune ya tiene ADB."
+                    stat("✓ Conectado ($okHost:$port). FrTune ya tiene ADB.")
                     autoRunning = false; refresh(); stopAutoAdb()
                 } else {
-                    adbStatus.value = "Puerto $port: $diag· reintentando…"
+                    stat("Puerto $port: $diag· reintentando…")
                 }
             }.apply { isDaemon = true }.start()
         }
@@ -190,10 +210,10 @@ object Priv {
                     runCatching { Thread.sleep(800) }
                 }
                 if (autoRunning && adb == null) {
-                    adbStatus.value = "No encontré adbd. Escaneo → ${lastScanInfo.ifBlank { "(sin datos)" }}. Verifica que «Depuración inalámbrica» siga activada y reintenta."
+                    stat("No encontré adbd. Escaneo → ${lastScanInfo.ifBlank { "(sin datos)" }}. Verifica que «Depuración inalámbrica» siga activada y reintenta.")
                 }
             } catch (t: Throwable) {
-                adbStatus.value = "Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta."
+                stat("Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta.")
             } finally {
                 autoRunning = false
                 runCatching { selfMdns?.stop() }; selfMdns = null
@@ -214,18 +234,18 @@ object Priv {
         if (scanning) return false
         scanning = true
         try {
-            val hosts = linkedSetOf("127.0.0.1").apply { addAll(com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()) }
+            val hosts = scanTargets()
             val openByHost = LinkedHashMap<String, List<Int>>()
             for (h in hosts) {
                 if (!autoRunning || adb != null) break
-                adbStatus.value = "Escaneando $h…"
+                stat("Escaneando $h…")
                 openByHost[h] = scanOpenPorts(h)
             }
             if (!autoRunning || adb != null) return adb != null
             val resumen = openByHost.entries.joinToString(" ") { "${it.key}=${it.value.size}" }
             // Guarda el detalle (puertos reales por host) para el mensaje final de diagnóstico.
             lastScanInfo = openByHost.entries.joinToString(" | ") { (h, ps) -> "$h: ${ps.take(14).joinToString(",")}" }
-            adbStatus.value = "Abiertos: $resumen. Probando ADB…"
+            stat("Abiertos: $resumen. Probando ADB…")
             val adbish = StringBuilder()
             val probe = java.util.concurrent.Executors.newCachedThreadPool()
             try {
@@ -240,14 +260,15 @@ object Priv {
                         r.isSuccess to looksAdb
                     }
                     val res = runCatching { fut.get(4000, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false to false }
-                    if (res.first) { adbStatus.value = "✓ Conectado ($h:$p) por escaneo. FrTune ya tiene ADB."; refresh(); return true }
+                    if (res.first) { stat("✓ Conectado ($h:$p) por escaneo. FrTune ya tiene ADB."); refresh(); return true }
                     if (res.second) adbish.append("$h:$p ")
                 }
             } finally { runCatching { probe.shutdownNow() } }
             if (adbish.isNotEmpty()) lastScanInfo += " · adbish: $adbish"
-            if (autoRunning && adb == null) adbStatus.value =
-                if (adbish.isNotEmpty()) "Parecen adbd pero no completaron (¿emparejar de nuevo?): $adbish· reintentando…"
+            if (autoRunning && adb == null) stat(
+                if (adbish.isNotEmpty()) "Parecen adbd pero no completaron (¿emparejar de nuevo?): $adbish"
                 else "Abiertos: $resumen · ninguno respondió ADB. Reintentando…"
+            )
             return false
         } finally { scanning = false }
     }
