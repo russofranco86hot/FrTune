@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.frtune.toolkit.priv.Priv
 import com.frtune.toolkit.ui.*
 
 /**
@@ -21,6 +22,8 @@ fun AdbPairScreen() {
     var port by remember { mutableStateOf(AdbPrefs.pairPort(c)) }
     var code by remember { mutableStateOf("") }
     val log = remember { mutableStateListOf<String>() }
+    val adbStatus by Priv.adbStatus.collectAsState()
+    val adbOn by Priv.adbConnected.collectAsState()
 
     fun openDevAdjacent() {
         val i = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(
@@ -55,14 +58,21 @@ fun AdbPairScreen() {
                     job.run("Emparejando…") {
                         val r = io { AdbPairing.pair(host.trim(), p, code) }
                         if (r.ok) { log += "✓ Emparejado. Dispositivo: ${r.deviceGuid ?: "(sin GUID)"}"
-                            log += "FrTune ya está autorizado en ese dispositivo. Para conectarte, usa el puerto de depuración (el de la pantalla principal de Depuración inalámbrica, distinto del de vinculación)." }
+                            // Conectar YA, sin pausa ni cambio de pantalla: el puerto de conexión solo acepta
+                            // en una ventana corta tras emparejar en algunos equipos (patrón de LocalDeX).
+                            log += "Conectando al puerto de depuración al instante…"
+                            Priv.autoConnectAdb(c) }
                         else log += "✗ Falló: ${r.error}"
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp)
             ) { Text("Emparejar") }
 
-            if (log.isNotEmpty()) Panel("Resultado") { log.forEach { Mono(it) } }
+            if (log.isNotEmpty()) Panel("Resultado") {
+                log.forEach { Mono(it) }
+                if (adbStatus.isNotEmpty()) Mono(adbStatus)
+                if (adbOn) Text("✅ FrTune ya tiene ADB. Vuelve a «Acceso» para conceder permisos.", color = Good)
+            }
             Panel("Notas") {
                 Text("• Requiere que el dispositivo y FrTune estén en la misma red Wi‑Fi.", color = Ash)
                 Text("• Usa TLS 1.3; en Android muy antiguo (API < 29) puede no estar disponible.", color = Ash)
