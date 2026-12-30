@@ -176,17 +176,72 @@ object Priv {
         }
         selfMdns = mdns
         runCatching { mdns.start() }
-        // Vigilante: corta a los 60 s si no conectó.
+        // Vigilante: da unos segundos al mDNS; si no conecta, escanea los puertos abiertos de
+        // 127.0.0.1 y prueba ADB en cada uno (el mDNS de este Samsung anuncia un puerto fantasma).
         autoThread = Thread {
-            while (autoRunning && adb == null && System.currentTimeMillis() - started < 60_000) {
-                runCatching { Thread.sleep(500) }
+            // Fase 1: esperar al mDNS unos 6 s.
+            while (autoRunning && adb == null && System.currentTimeMillis() - started < 6_000) {
+                runCatching { Thread.sleep(300) }
+            }
+            // Fase 2: escaneo de localhost, en bucle, hasta conectar o agotar 70 s.
+            while (autoRunning && adb == null && System.currentTimeMillis() - started < 70_000) {
+                if (scanAndConnectLocalAdb()) break
+                runCatching { Thread.sleep(800) }
             }
             if (autoRunning && adb == null) {
-                adbStatus.value = "No apareció un puerto vivo de este equipo en 60 s. Verifica que la Depuración inalámbrica siga activada y reintenta."
+                adbStatus.value = "No encontré el puerto de adbd. Asegúrate de haber emparejado y de que «Depuración inalámbrica» siga activada, y reintenta."
             }
             autoRunning = false
             runCatching { selfMdns?.stop() }; selfMdns = null
         }.apply { isDaemon = true; start() }
+    }
+
+    @Volatile private var scanning = false
+
+    /**
+     * Escanea los puertos abiertos de 127.0.0.1 (ahora posible porque ya está el permiso de red
+     * local) y prueba el handshake ADB en cada uno: adbd responde y nos conectamos. No depende del
+     * mDNS. En loopback, un puerto cerrado rechaza al instante, así que el escaneo es rápido.
+     */
+    private fun scanAndConnectLocalAdb(): Boolean {
+        if (adb != null) return true
+        if (scanning) return false
+        scanning = true
+        try {
+            val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(96)
+            adbStatus.value = "Escaneando puertos locales…"
+            try {
+                for (p in 1024..65535) {
+                    if (!autoRunning) break
+                    pool.execute {
+                        if (!autoRunning) return@execute
+                        try {
+                            java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", p), 180) }
+                            open.add(p)
+                        } catch (_: Throwable) {}
+                    }
+                }
+                pool.shutdown()
+                pool.awaitTermination(40, TimeUnit.SECONDS)
+            } finally { runCatching { pool.shutdownNow() } }
+            if (!autoRunning || adb != null) return adb != null
+            val ports = open.sorted()
+            adbStatus.value = "Puertos abiertos: ${ports.size}. Probando ADB en cada uno…"
+            // Cada prueba ADB en su propio hilo con tope de 3,5 s: así un puerto que no sea adbd
+            // (p. ej. un servidor web en 8000) no bloquea el barrido con su espera larga.
+            val probe = java.util.concurrent.Executors.newCachedThreadPool()
+            try {
+                for (p in ports) {
+                    if (!autoRunning || adb != null) break
+                    val fut = probe.submit<Boolean> { connectAdb("127.0.0.1", p).isSuccess }
+                    val ok = runCatching { fut.get(3500, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false }
+                    if (ok) { adbStatus.value = "✓ Conectado (127.0.0.1:$p) por escaneo. FrTune ya tiene ADB."; refresh(); return true }
+                }
+            } finally { runCatching { probe.shutdownNow() } }
+            if (autoRunning && adb == null) adbStatus.value = "Escaneé ${ports.size} puertos; ninguno respondió ADB aún. Reintentando…"
+            return false
+        } finally { scanning = false }
     }
 
     fun stopAutoAdb() {
