@@ -29,6 +29,8 @@ fun AccesoScreen() {
     val level by Priv.level.collectAsStateWithLifecycle()
     val shizuku by Priv.shizukuInstalled.collectAsStateWithLifecycle()
     val adbOn by Priv.adbConnected.collectAsStateWithLifecycle()
+    val adbStatus by Priv.adbStatus.collectAsStateWithLifecycle()
+    DisposableEffect(Unit) { onDispose { Priv.stopAutoAdb() } }
     var host by remember { mutableStateOf(AdbPrefs.host(c)) }
     var cport by remember { mutableStateOf(AdbPrefs.connPort(c)) }
     var adbMsg by remember { mutableStateOf("") }
@@ -66,6 +68,14 @@ fun AccesoScreen() {
                 Text("Da privilegios de ADB a TODA la app conectándose a la «Depuración inalámbrica» de este mismo teléfono. Primero empareja una vez; luego conéctate al puerto de depuración (el de la pantalla principal de Depuración inalámbrica).", color = Ash)
                 if (!adbOn) {
                     Item("1 · Emparejar (una vez)", "Abre la pantalla de emparejar ADB") { nav?.navigate("pair") }
+                    Text("2 · Deja abierta la «Depuración inalámbrica» en Ajustes (pantalla dividida) y pulsa aquí: FrTune detecta el puerto y se conecta al instante, antes de que caduque.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = { adbMsg = ""; Priv.autoConnectAdb(c) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Buscar y conectar automáticamente") }
+                    if (adbStatus.isNotEmpty()) Mono(adbStatus)
+                    OutlinedButton({ Priv.stopAutoAdb() }, modifier = Modifier.fillMaxWidth()) { Text("Detener") }
+                    Text("— o a mano —", color = Ash, style = MaterialTheme.typography.bodySmall)
                     DiscoverPanel(AdbDiscovery.CONNECT) { h, p -> host = h; cport = p.toString() }
                     Field(host, { host = it }, "IP de este teléfono (p. ej. 192.168.1.33)")
                     Field(cport, { cport = it.filter(Char::isDigit) }, "Puerto de depuración (el de la pantalla principal)")

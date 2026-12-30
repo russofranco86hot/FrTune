@@ -6,7 +6,6 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
-import java.net.InetSocketAddress
 
 /**
  * Descubre por mDNS los extremos ADB en la red local, para no teclear IP/puerto:
@@ -58,29 +57,13 @@ class AdbDiscovery(
                 override fun onResolveFailed(info: NsdServiceInfo, e: Int) {}
                 override fun onServiceResolved(info: NsdServiceInfo) {
                     val h = info.host?.hostAddress ?: return
-                    val port = info.port
-                    if (serviceType != CONNECT) { main.post { found[info.serviceName] = Found(info.serviceName, h, port); emit() }; return }
-                    // NsdManager resuelve puertos caducos cuando hay varios servicios adb (pairing+connect)
-                    // anunciados. Verifica que adbd escuche de verdad SIN conectar (una conexión TCP haría que
-                    // adbd rote a otro puerto): intenta reservar el puerto en loopback; si falla, hay algo ahí.
-                    Thread {
-                        if (isListening(port)) main.post { found[info.serviceName] = Found(info.serviceName, "127.0.0.1", port); emit() }
-                        else main.post { found.remove(info.serviceName); emit() }
-                    }.apply { isDaemon = true }.start()
+                    main.post { found[info.serviceName] = Found(info.serviceName, h, info.port); emit() }
                 }
             })
         }
     }
 
     private fun emit() = onChange(found.values.toList())
-
-    /**
-     * ¿Hay algo escuchando en 127.0.0.1:[port]? Sin abrir conexión (eso rotaría el puerto de adbd):
-     * intenta reservar el puerto con un ServerSocket; si el bind falla, está ocupado = adbd escucha.
-     * Técnica de Shizuku (AdbMdns.isPortAvailable).
-     */
-    private fun isListening(port: Int): Boolean =
-        runCatching { java.net.ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", port), 1); false } }.getOrDefault(true)
 
     companion object {
         const val PAIRING = "_adb-tls-pairing._tcp"

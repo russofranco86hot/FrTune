@@ -4,7 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import com.frtune.toolkit.App
 import com.frtune.toolkit.adb.AdbConnection
 import com.frtune.toolkit.tools.Shell
@@ -108,7 +110,65 @@ object Priv {
     }.onFailure { adb = null; adbConnected.value = false; refresh() }
 
     fun disconnectAdb() {
-        adb?.let { runCatching { it.close() } }; adb = null; adbConnected.value = false; refresh()
+        stopAutoAdb(); adb?.let { runCatching { it.close() } }; adb = null; adbConnected.value = false; refresh()
+    }
+
+    val adbStatus = MutableStateFlow("")
+    @Volatile private var autoDisc: AdbConnectionDiscoveryHandle? = null
+    @Volatile private var attempting = false
+
+    /**
+     * Busca por mDNS el puerto de depuración de ESTE teléfono y conecta en el acto, en cuanto
+     * aparece uno vivo. En algunos equipos (Samsung reciente) adbd rota el puerto de conexión muy
+     * rápido, así que el retardo de tocar a mano lo deja obsoleto: hay que conectar al instante.
+     */
+    fun autoConnectAdb(ctx: Context) {
+        if (adb != null) { adbStatus.value = "✓ Ya conectado"; return }
+        stopAutoAdb()
+        adbStatus.value = "Buscando y conectando…"
+        val started = System.currentTimeMillis()
+        val disc = com.frtune.toolkit.adb.AdbDiscovery(ctx.applicationContext, com.frtune.toolkit.adb.AdbDiscovery.CONNECT) { list ->
+            if (adb == null && !attempting) {
+                // El puerto que adbd acaba de anunciar es el único vivo; conéctate YA, antes de que rote.
+                val ep = list.lastOrNull()
+                if (ep != null) {
+                    attempting = true
+                    Thread {
+                        var ok = connectAdb("127.0.0.1", ep.port).isSuccess
+                        if (!ok && ep.host != "127.0.0.1") ok = connectAdb(ep.host, ep.port).isSuccess
+                        attempting = false
+                        when {
+                            ok -> { adbStatus.value = "✓ Conectado. FrTune ya tiene ADB."; stopAutoAdb() }
+                            System.currentTimeMillis() - started > 25_000 -> {
+                                adbStatus.value = "No se pudo conectar: el puerto de depuración rota demasiado rápido en este equipo. La vía fiable aquí es Shizuku."
+                                stopAutoAdb()
+                            }
+                            else -> adbStatus.value = "Buscando el puerto vivo… (probado ${ep.port})"
+                        }
+                    }.apply { isDaemon = true }.start()
+                }
+            }
+        }
+        autoDisc = AdbConnectionDiscoveryHandle(disc, started).also { it.start() }
+    }
+
+    fun stopAutoAdb() { autoDisc?.let { runCatching { it.stop() } }; autoDisc = null }
+
+    /**
+     * Mantiene el descubrimiento mDNS y lo reinicia cada 3 s: NsdManager resuelve una sola vez, así
+     * que sin reiniciar nunca veríamos el nuevo puerto cuando adbd rota. Se detiene solo a los 25 s.
+     */
+    private class AdbConnectionDiscoveryHandle(private val d: com.frtune.toolkit.adb.AdbDiscovery, private val started: Long) {
+        private val h = Handler(Looper.getMainLooper())
+        private val rekick = object : Runnable {
+            override fun run() {
+                if (System.currentTimeMillis() - started > 25_000) return
+                runCatching { d.stop() }; runCatching { d.start() }
+                h.postDelayed(this, 3_000)
+            }
+        }
+        fun start() { d.start(); h.postDelayed(rekick, 3_000) }
+        fun stop() { h.removeCallbacks(rekick); d.stop() }
     }
 
     /** Pide permiso a Shizuku (requiere que la app Shizuku o el ADB inalámbrico estén activos). */
