@@ -245,30 +245,38 @@ object Priv {
             val resumen = openByHost.entries.joinToString(" ") { "${it.key}=${it.value.size}" }
             // Guarda el detalle (puertos reales por host) para el mensaje final de diagnóstico.
             lastScanInfo = openByHost.entries.joinToString(" | ") { (h, ps) -> "$h: ${ps.take(14).joinToString(",")}" }
-            stat("Abiertos: $resumen. Probando ADB…")
-            val adbish = StringBuilder()
+            stat("Abiertos: $resumen. Probando ADB (detalle por puerto)…")
+            val detalle = StringBuilder()
             val probe = java.util.concurrent.Executors.newCachedThreadPool()
             try {
                 for ((h, ports) in openByHost) for (p in ports) {
                     if (!autoRunning || adb != null) break
-                    val fut = probe.submit<Pair<Boolean, Boolean>> {
+                    val fut = probe.submit<Pair<Boolean, String>> {
                         val r = connectAdb(h, p)
-                        // "Parece adbd" si llegó a responder algo de protocolo ADB/TLS (no un rechazo seco).
                         val m = r.exceptionOrNull()?.message ?: ""
-                        val looksAdb = m.contains("handshake", true) || m.contains("SSL", true) ||
-                            m.contains("TLS", true) || m.contains("emparejad", true) || m.contains("inesperada", true)
-                        r.isSuccess to looksAdb
+                        val code = when {
+                            r.isSuccess -> "OK"
+                            m.contains("ECONNREFUSED", true) || m.contains("refused", true) -> "rech"
+                            m.contains("ETIMEDOUT", true) || m.contains("timed", true) -> "t.out"
+                            m.contains("handshake", true) || m.contains("SSL", true) || m.contains("TLS", true) || m.contains("trust", true) || m.contains("cert", true) -> "TLS"
+                            m.contains("emparejad", true) -> "TLS"
+                            m.contains("inesperada", true) || m.contains("0x") -> "resp≠adb"
+                            m.contains("reset", true) -> "reset"
+                            else -> m.take(16).ifBlank { "err" }
+                        }
+                        r.isSuccess to code
                     }
-                    val res = runCatching { fut.get(4000, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false to false }
-                    if (res.first) { stat("✓ Conectado ($h:$p) por escaneo. FrTune ya tiene ADB."); refresh(); return true }
-                    if (res.second) adbish.append("$h:$p ")
+                    // Tope 6,5 s por puerto: suficiente para el TLS de ADB; si se pasa, es un puerto mudo.
+                    val res = runCatching { fut.get(6500, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false to "mudo>6s" }
+                    detalle.append("$h:$p=${res.second} ")
+                    if (res.first) {
+                        lastScanInfo += " · $detalle"
+                        stat("✓ Conectado ($h:$p) por escaneo. FrTune ya tiene ADB."); refresh(); return true
+                    }
                 }
             } finally { runCatching { probe.shutdownNow() } }
-            if (adbish.isNotEmpty()) lastScanInfo += " · adbish: $adbish"
-            if (autoRunning && adb == null) stat(
-                if (adbish.isNotEmpty()) "Parecen adbd pero no completaron (¿emparejar de nuevo?): $adbish"
-                else "Abiertos: $resumen · ninguno respondió ADB. Reintentando…"
-            )
+            lastScanInfo += " · ADB: $detalle"
+            if (autoRunning && adb == null) stat("Probado ADB → $detalle")
             return false
         } finally { scanning = false }
     }
