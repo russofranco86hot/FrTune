@@ -127,40 +127,37 @@ object Priv {
         stopAutoAdb()
         adbStatus.value = "Buscando y conectando…"
         val started = System.currentTimeMillis()
+        val tried = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
         val disc = com.frtune.toolkit.adb.AdbDiscovery(ctx.applicationContext, com.frtune.toolkit.adb.AdbDiscovery.CONNECT) { list ->
-            if (adb == null && !attempting) {
-                // El puerto que adbd acaba de anunciar es el único vivo; conéctate YA, antes de que rote.
-                val ep = list.lastOrNull()
-                if (ep != null) {
-                    attempting = true
-                    Thread {
-                        // DIAGNÓSTICO: probamos cada loopback y mostramos el error EXACTO de cada uno,
-                        // para saber si es ECONNREFUSED (nada escucha) o falla el TLS/protocolo (sí entra).
-                        var ok = false
-                        val diag = StringBuilder()
-                        for (h in linkedSetOf("127.0.0.1", "::1", ep.host)) {
-                            val r = connectAdb(h, ep.port)
-                            if (r.isSuccess) { ok = true; break }
-                            val msg = (r.exceptionOrNull()?.message ?: "?").let {
-                                when {
-                                    it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "RECHAZADO"
-                                    it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "TIMEOUT"
-                                    else -> it.take(60)
-                                }
+            // Descubrimiento continuo: pueden anunciarse VARIOS extremos; probamos TODOS los puertos.
+            val allPorts = list.map { it.port }.distinct()
+            val ep = list.firstOrNull { it.port !in tried }
+            if (adb == null && !attempting && ep != null) {
+                attempting = true; tried.add(ep.port)
+                Thread {
+                    var ok = false
+                    val diag = StringBuilder()
+                    for (h in linkedSetOf("127.0.0.1", "::1", ep.host)) {
+                        val r = connectAdb(h, ep.port)
+                        if (r.isSuccess) { ok = true; break }
+                        val msg = (r.exceptionOrNull()?.message ?: "?").let {
+                            when {
+                                it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "RECHAZADO"
+                                it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "TIMEOUT"
+                                else -> it.take(50)
                             }
-                            diag.append("$h→$msg  ")
                         }
-                        attempting = false
-                        when {
-                            ok -> { adbStatus.value = "✓ Conectado. FrTune ya tiene ADB."; stopAutoAdb() }
-                            System.currentTimeMillis() - started > 30_000 -> {
-                                adbStatus.value = "No conectó. Puerto ${ep.port}: $diag"
-                                stopAutoAdb()
-                            }
-                            else -> adbStatus.value = "Puerto ${ep.port}: $diag"
+                        diag.append("$h→$msg ")
+                    }
+                    attempting = false
+                    when {
+                        ok -> { adbStatus.value = "✓ Conectado. FrTune ya tiene ADB."; stopAutoAdb() }
+                        System.currentTimeMillis() - started > 30_000 -> {
+                            adbStatus.value = "No conectó. mDNS=$allPorts · último ${ep.port}: $diag"; stopAutoAdb()
                         }
-                    }.apply { isDaemon = true }.start()
-                }
+                        else -> adbStatus.value = "mDNS=$allPorts · probado ${ep.port}: $diag"
+                    }
+                }.apply { isDaemon = true }.start()
             }
         }
         autoDisc = AdbConnectionDiscoveryHandle(disc, started).also { it.start() }
