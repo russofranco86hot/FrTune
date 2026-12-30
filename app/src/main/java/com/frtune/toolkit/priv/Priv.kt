@@ -4,9 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import com.frtune.toolkit.App
 import com.frtune.toolkit.adb.AdbConnection
 import com.frtune.toolkit.tools.Shell
@@ -114,56 +112,62 @@ object Priv {
     }
 
     val adbStatus = MutableStateFlow("")
-    @Volatile private var autoDisc: AdbConnectionDiscoveryHandle? = null
-    @Volatile private var attempting = false
+    @Volatile private var autoThread: Thread? = null
+    @Volatile private var autoRunning = false
 
     /**
-     * Busca por mDNS el puerto de depuración de ESTE teléfono y conecta en el acto, en cuanto
-     * aparece uno vivo. En algunos equipos (Samsung reciente) adbd rota el puerto de conexión muy
-     * rápido, así que el retardo de tocar a mano lo deja obsoleto: hay que conectar al instante.
+     * Busca el puerto de depuración de ESTE teléfono con un cliente mDNS PROPIO (no NsdManager) y
+     * conecta en cuanto aparece uno vivo. NsdManager en Android 16/Samsung entrega un puerto
+     * obsoleto (confirmado: no está en la tabla de sockets del kernel); consultando el mDNS por
+     * multicast leemos el SRV real. adbd liga su puerto a la IP Wi‑Fi, así que probamos esa IP
+     * además del loopback. Consulta fresca en cada ciclo porque el puerto rota.
      */
     fun autoConnectAdb(ctx: Context) {
         if (adb != null) { adbStatus.value = "✓ Ya conectado"; return }
         stopAutoAdb()
-        adbStatus.value = "Buscando y conectando…"
-        val started = System.currentTimeMillis()
-        val tried = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
-        val disc = com.frtune.toolkit.adb.AdbDiscovery(ctx.applicationContext, com.frtune.toolkit.adb.AdbDiscovery.CONNECT) { list ->
-            // Descubrimiento continuo: pueden anunciarse VARIOS extremos; probamos TODOS los puertos.
-            val allPorts = list.map { it.port }.distinct()
-            val ep = list.firstOrNull { it.port !in tried }
-            if (adb == null && !attempting && ep != null) {
-                attempting = true; tried.add(ep.port)
-                Thread {
-                    var ok = false
+        adbStatus.value = "Buscando (mDNS propio)…"
+        val app = ctx.applicationContext
+        autoRunning = true
+        autoThread = Thread {
+            val started = System.currentTimeMillis()
+            val wifiIps = com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()
+            while (autoRunning && adb == null && System.currentTimeMillis() - started < 35_000) {
+                val eps = runCatching { com.frtune.toolkit.adb.AdbMdnsRaw.resolveConnect(app, 2500) }.getOrDefault(emptyList())
+                if (!autoRunning || adb != null) break
+                val byPort = eps.groupBy { it.port }
+                if (byPort.isEmpty()) { adbStatus.value = "Buscando (mDNS propio)…"; continue }
+                adbStatus.value = "mDNS propio=${byPort.keys.joinToString(",")}"
+                for ((port, list) in byPort) {
+                    if (!autoRunning || adb != null) break
+                    // Candidatos: la IP que anuncia el SRV, las IPs Wi‑Fi del equipo, y loopback.
+                    val hosts = linkedSetOf<String>().apply {
+                        list.forEach { if (it.host.isNotBlank() && it.host.any { c -> c.isDigit() }) add(it.host) }
+                        addAll(wifiIps); add("127.0.0.1"); add("::1")
+                    }
                     val diag = StringBuilder()
-                    for (h in linkedSetOf("127.0.0.1", "::1", ep.host)) {
-                        val r = connectAdb(h, ep.port)
-                        if (r.isSuccess) { ok = true; break }
+                    for (h in hosts) {
+                        if (!autoRunning || adb != null) break
+                        val r = connectAdb(h, port)
+                        if (r.isSuccess) { adbStatus.value = "✓ Conectado ($h:$port). FrTune ya tiene ADB."; autoRunning = false; refresh(); return@Thread }
                         val msg = (r.exceptionOrNull()?.message ?: "?").let {
                             when {
                                 it.contains("ECONNREFUSED", true) || it.contains("refused", true) -> "RECHAZADO"
                                 it.contains("ETIMEDOUT", true) || it.contains("timed", true) -> "TIMEOUT"
-                                else -> it.take(50)
+                                it.contains("unreachable", true) -> "INALCANZABLE"
+                                else -> it.take(40)
                             }
                         }
                         diag.append("$h→$msg ")
                     }
-                    attempting = false
-                    when {
-                        ok -> { adbStatus.value = "✓ Conectado. FrTune ya tiene ADB."; stopAutoAdb() }
-                        System.currentTimeMillis() - started > 30_000 -> {
-                            adbStatus.value = "No conectó. mDNS=$allPorts · último ${ep.port}: $diag"; stopAutoAdb()
-                        }
-                        else -> adbStatus.value = "mDNS=$allPorts · probado ${ep.port}: $diag"
-                    }
-                }.apply { isDaemon = true }.start()
+                    adbStatus.value = "mDNS propio=${byPort.keys.joinToString(",")} · $port: $diag"
+                }
             }
-        }
-        autoDisc = AdbConnectionDiscoveryHandle(disc, started).also { it.start() }
+            if (autoRunning && adb == null) adbStatus.value = "No conectó. El sistema no anunció un puerto vivo. Usa «Conectar con Shizuku»."
+            autoRunning = false
+        }.apply { isDaemon = true; start() }
     }
 
-    fun stopAutoAdb() { autoDisc?.let { runCatching { it.stop() } }; autoDisc = null }
+    fun stopAutoAdb() { autoRunning = false; autoThread?.let { runCatching { it.interrupt() } }; autoThread = null }
 
     /**
      * Diagnóstico de conexión ADB local: responde si la app puede hacer loopback, qué puertos adb
@@ -250,23 +254,6 @@ object Priv {
         else "ipv6"
         "$ip:$port"
     }.getOrDefault(hex)
-
-    /**
-     * Mantiene el descubrimiento mDNS y lo reinicia cada 3 s: NsdManager resuelve una sola vez, así
-     * que sin reiniciar nunca veríamos el nuevo puerto cuando adbd rota. Se detiene solo a los 25 s.
-     */
-    private class AdbConnectionDiscoveryHandle(private val d: com.frtune.toolkit.adb.AdbDiscovery, private val started: Long) {
-        private val h = Handler(Looper.getMainLooper())
-        private val rekick = object : Runnable {
-            override fun run() {
-                if (System.currentTimeMillis() - started > 25_000) return
-                runCatching { d.stop() }; runCatching { d.start() }
-                h.postDelayed(this, 3_000)
-            }
-        }
-        fun start() { d.start(); h.postDelayed(rekick, 3_000) }
-        fun stop() { h.removeCallbacks(rekick); d.stop() }
-    }
 
     /** Pide permiso a Shizuku (requiere que la app Shizuku o el ADB inalámbrico estén activos). */
     fun requestShizuku() {
