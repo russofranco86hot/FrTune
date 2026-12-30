@@ -7,7 +7,6 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import java.net.InetSocketAddress
-import java.net.Socket
 
 /**
  * Descubre por mDNS los extremos ADB en la red local, para no teclear IP/puerto:
@@ -62,10 +61,10 @@ class AdbDiscovery(
                     val port = info.port
                     if (serviceType != CONNECT) { main.post { found[info.serviceName] = Found(info.serviceName, h, port); emit() }; return }
                     // NsdManager resuelve puertos caducos cuando hay varios servicios adb (pairing+connect)
-                    // anunciados: verifica que algo ESCUCHE de verdad antes de ofrecer el extremo (como Shizuku).
+                    // anunciados. Verifica que adbd escuche de verdad SIN conectar (una conexión TCP haría que
+                    // adbd rote a otro puerto): intenta reservar el puerto en loopback; si falla, hay algo ahí.
                     Thread {
-                        val live = liveHost(port, h)
-                        if (live != null) main.post { found[info.serviceName] = Found(info.serviceName, live, port); emit() }
+                        if (isListening(port)) main.post { found[info.serviceName] = Found(info.serviceName, "127.0.0.1", port); emit() }
                         else main.post { found.remove(info.serviceName); emit() }
                     }.apply { isDaemon = true }.start()
                 }
@@ -75,13 +74,13 @@ class AdbDiscovery(
 
     private fun emit() = onChange(found.values.toList())
 
-    /** Devuelve el host (loopback preferido) donde algo escucha en [port], o null si ninguno. */
-    private fun liveHost(port: Int, resolved: String): String? {
-        for (h in listOf("127.0.0.1", resolved)) {
-            if (runCatching { Socket().use { it.connect(InetSocketAddress(h, port), 400); true } }.getOrDefault(false)) return h
-        }
-        return null
-    }
+    /**
+     * ¿Hay algo escuchando en 127.0.0.1:[port]? Sin abrir conexión (eso rotaría el puerto de adbd):
+     * intenta reservar el puerto con un ServerSocket; si el bind falla, está ocupado = adbd escucha.
+     * Técnica de Shizuku (AdbMdns.isPortAvailable).
+     */
+    private fun isListening(port: Int): Boolean =
+        runCatching { java.net.ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", port), 1); false } }.getOrDefault(true)
 
     companion object {
         const val PAIRING = "_adb-tls-pairing._tcp"

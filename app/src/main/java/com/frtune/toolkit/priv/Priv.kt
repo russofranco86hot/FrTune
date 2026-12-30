@@ -97,16 +97,14 @@ object Priv {
     fun connectAdb(host: String, port: Int): Result<Unit> = runCatching {
         require(port in 1..65535) { "Puerto inválido ($port). Escribe el puerto de la pantalla principal de Depuración inalámbrica." }
         adb?.let { runCatching { it.close() } }; adb = null; adbConnected.value = false
-        // Para conectarse a sí mismo, el loopback suele ir mejor que la IP Wi‑Fi (como hace Shizuku).
-        val hosts = linkedSetOf("127.0.0.1", "localhost", host.trim()).filter { it.isNotBlank() }
-        var last: Throwable? = null
-        for (h in hosts) {
-            try {
-                val conn = AdbConnection(h, port); conn.connect()
-                adb = conn; adbConnected.value = true; refresh(); return@runCatching
-            } catch (e: Throwable) { last = e }
+        // Un SOLO intento: cada conexión fallida hace que adbd rote de puerto. El loopback es la vía
+        // para conectarse a sí mismo (como Shizuku); la detección mDNS ya entrega 127.0.0.1.
+        val h = host.trim().ifBlank { "127.0.0.1" }
+        val conn = AdbConnection(h, port)
+        try { conn.connect() } catch (e: Throwable) {
+            throw IllegalStateException("No conecta a $h:$port. El puerto de depuración cambia tras cada intento: pulsa Buscar otra vez y reconecta. (${e.message})".trim())
         }
-        throw IllegalStateException("No conecta a :$port (probé 127.0.0.1 y $host). ${last?.message ?: ""}".trim())
+        adb = conn; adbConnected.value = true; refresh()
     }.onFailure { adb = null; adbConnected.value = false; refresh() }
 
     fun disconnectAdb() {
