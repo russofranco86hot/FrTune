@@ -91,6 +91,13 @@ fun AccesoScreen() {
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Conectar y activar ADB") }
+                    OutlinedButton(
+                        onClick = {
+                            adbMsg = "Diagnosticando…"
+                            job.run("Diagnóstico…") { val d = io { Priv.adbDiag(c, cport.toIntOrNull() ?: 0) }; adbMsg = d }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Diagnóstico de conexión") }
                 } else {
                     OutlinedButton({ Priv.disconnectAdb(); adbMsg = "" }) { Text("Desconectar") }
                 }

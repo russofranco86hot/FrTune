@@ -169,6 +169,40 @@ object Priv {
     fun stopAutoAdb() { autoDisc?.let { runCatching { it.stop() } }; autoDisc = null }
 
     /**
+     * Diagnóstico de conexión ADB local: responde si la app puede hacer loopback, qué puertos adb
+     * expone el sistema (como lee Shizuku con service.adb.tcp.port) y cómo se comporta el bind.
+     */
+    fun adbDiag(ctx: Context, discoveredPort: Int): String {
+        val sb = StringBuilder()
+        // 1) ¿Puede la app abrir y conectar un loopback propio? (si NO, la app no puede loopback aquí)
+        for (lo in listOf("127.0.0.1", "::1")) {
+            val r = runCatching {
+                val srv = java.net.ServerSocket()
+                srv.bind(java.net.InetSocketAddress(lo, 0), 1)
+                val p = srv.localPort
+                Thread { runCatching { srv.accept().close() } }.apply { isDaemon = true }.start()
+                val ok = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(lo, p), 1500) }; true }.getOrDefault(false)
+                runCatching { srv.close() }
+                ok
+            }
+            sb.append("loopback propio $lo: ").append(r.getOrNull()?.let { if (it) "OK" else "no conecta" } ?: "bind FALLA (${r.exceptionOrNull()?.message?.take(40)})").append('\n')
+        }
+        // 2) Propiedades adb del sistema (getprop no necesita root). Busca el puerto real.
+        val props = runCatching {
+            val pr = ProcessBuilder("getprop").redirectErrorStream(true).start()
+            pr.inputStream.bufferedReader().readText().also { runCatching { pr.waitFor() } }
+        }.getOrDefault("")
+        val adbLines = props.lineSequence().filter { it.contains("adb", true) && it.contains("port", true) || it.contains("adb.tcp", true) || it.contains("adb_wifi", true) || it.contains("adb.tls", true) }.take(10).toList()
+        sb.append("props adb*port: ").append(if (adbLines.isEmpty()) "(ninguna)" else adbLines.joinToString(" ")).append('\n')
+        // 3) Bind de prueba al puerto descubierto (entender el bind-check de Shizuku en este equipo)
+        if (discoveredPort in 1..65535) {
+            val b = runCatching { java.net.ServerSocket().use { it.bind(java.net.InetSocketAddress("127.0.0.1", discoveredPort), 1) } }
+            sb.append("bind 127.0.0.1:$discoveredPort: ").append(if (b.isSuccess) "LIBRE (nada escucha)" else "ocupado/err (${b.exceptionOrNull()?.message?.take(40)})")
+        }
+        return sb.toString()
+    }
+
+    /**
      * Mantiene el descubrimiento mDNS y lo reinicia cada 3 s: NsdManager resuelve una sola vez, así
      * que sin reiniciar nunca veríamos el nuevo puerto cuando adbd rota. Se detiene solo a los 25 s.
      */
