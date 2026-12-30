@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) = try { super.startActivityForResult(intent, requestCode, options) } catch (e: android.content.ActivityNotFoundException) { toast("Este teléfono no tiene un selector para esta acción") }
 
-    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest", "frida", "pair", "adbwifi", "localsh", "proot") }
+    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest", "frida", "pair", "adbwifi", "localsh", "proot", "info") }
 }
 
 @Composable
@@ -120,6 +120,7 @@ fun Root(target: String? = null, onHandled: () -> Unit = {}) {
             composable("apps") { AppsScreen() }
             composable("app/{pkg}") { AppDetail(it.arguments!!.getString("pkg")!!) }
             composable("files") { FilesScreen() }
+            composable("info") { InfoScreen() }
         }
         LaunchedEffect(target) { if (target != null) { nav.navigate(target) { launchSingleTop = true }; onHandled() } }
     }
@@ -157,7 +158,11 @@ private fun Home() {
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33 && !App.prefs.getBoolean("asked.notif", false)) { App.prefs.edit().putBoolean("asked.notif", true).apply(); ask.launch(Manifest.permission.POST_NOTIFICATIONS) } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(bottom = 24.dp)) {
         Row(Modifier.padding(20.dp, 20.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("FrTune", style = MaterialTheme.typography.headlineMedium.merge(TextStyle(brush = FlameBrush)), modifier = Modifier.weight(1f))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
+                Text("FrTune", style = MaterialTheme.typography.headlineMedium.merge(TextStyle(brush = FlameBrush)))
+                Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = Ash, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+            }
+            IconButton({ nav?.navigate("info") }) { Icon(Icons.Default.Info, "Guía de herramientas", tint = Amber) }
             Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.size(84.dp))
         }
         if (running) Item("Captura de red activa", "Pulsa para ver las conexiones", Icons.Default.FiberManualRecord, Good) { nav?.navigate("capture") }
