@@ -199,49 +199,70 @@ object Priv {
     @Volatile private var scanning = false
 
     /**
-     * Escanea los puertos abiertos de 127.0.0.1 (ahora posible porque ya está el permiso de red
-     * local) y prueba el handshake ADB en cada uno: adbd responde y nos conectamos. No depende del
-     * mDNS. En loopback, un puerto cerrado rechaza al instante, así que el escaneo es rápido.
+     * Escanea los puertos abiertos de 127.0.0.1 Y de la(s) IP(s) Wi‑Fi del propio equipo (en este
+     * Samsung adbd NO escucha en loopback sino en la IP Wi‑Fi: ::ffff:192.168.1.33) y prueba el
+     * handshake ADB en cada uno hasta dar con adbd. Posible porque ya está el permiso de red local.
+     * Un puerto cerrado rechaza al instante, así que el escaneo es rápido.
      */
     private fun scanAndConnectLocalAdb(): Boolean {
         if (adb != null) return true
         if (scanning) return false
         scanning = true
         try {
-            val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(96)
-            adbStatus.value = "Escaneando puertos locales…"
-            try {
-                for (p in 1024..65535) {
-                    if (!autoRunning) break
-                    pool.execute {
-                        if (!autoRunning) return@execute
-                        try {
-                            java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", p), 180) }
-                            open.add(p)
-                        } catch (_: Throwable) {}
-                    }
-                }
-                pool.shutdown()
-                pool.awaitTermination(40, TimeUnit.SECONDS)
-            } finally { runCatching { pool.shutdownNow() } }
+            val hosts = linkedSetOf("127.0.0.1").apply { addAll(com.frtune.toolkit.adb.AdbMdnsRaw.localIPv4()) }
+            val openByHost = LinkedHashMap<String, List<Int>>()
+            for (h in hosts) {
+                if (!autoRunning || adb != null) break
+                adbStatus.value = "Escaneando $h…"
+                openByHost[h] = scanOpenPorts(h)
+            }
             if (!autoRunning || adb != null) return adb != null
-            val ports = open.sorted()
-            adbStatus.value = "Puertos abiertos: ${ports.size}. Probando ADB en cada uno…"
-            // Cada prueba ADB en su propio hilo con tope de 3,5 s: así un puerto que no sea adbd
-            // (p. ej. un servidor web en 8000) no bloquea el barrido con su espera larga.
+            val resumen = openByHost.entries.joinToString(" ") { "${it.key}=${it.value.size}" }
+            adbStatus.value = "Abiertos: $resumen. Probando ADB…"
+            val adbish = StringBuilder()
             val probe = java.util.concurrent.Executors.newCachedThreadPool()
             try {
-                for (p in ports) {
+                for ((h, ports) in openByHost) for (p in ports) {
                     if (!autoRunning || adb != null) break
-                    val fut = probe.submit<Boolean> { connectAdb("127.0.0.1", p).isSuccess }
-                    val ok = runCatching { fut.get(3500, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false }
-                    if (ok) { adbStatus.value = "✓ Conectado (127.0.0.1:$p) por escaneo. FrTune ya tiene ADB."; refresh(); return true }
+                    val fut = probe.submit<Pair<Boolean, Boolean>> {
+                        val r = connectAdb(h, p)
+                        // "Parece adbd" si llegó a responder algo de protocolo ADB/TLS (no un rechazo seco).
+                        val m = r.exceptionOrNull()?.message ?: ""
+                        val looksAdb = m.contains("handshake", true) || m.contains("SSL", true) ||
+                            m.contains("TLS", true) || m.contains("emparejad", true) || m.contains("inesperada", true)
+                        r.isSuccess to looksAdb
+                    }
+                    val res = runCatching { fut.get(4000, TimeUnit.MILLISECONDS) }.getOrElse { runCatching { fut.cancel(true) }; false to false }
+                    if (res.first) { adbStatus.value = "✓ Conectado ($h:$p) por escaneo. FrTune ya tiene ADB."; refresh(); return true }
+                    if (res.second) adbish.append("$h:$p ")
                 }
             } finally { runCatching { probe.shutdownNow() } }
-            if (autoRunning && adb == null) adbStatus.value = "Escaneé ${ports.size} puertos; ninguno respondió ADB aún. Reintentando…"
+            if (autoRunning && adb == null) adbStatus.value =
+                if (adbish.isNotEmpty()) "Parecen adbd pero no completaron (¿emparejar de nuevo?): $adbish· reintentando…"
+                else "Abiertos: $resumen · ninguno respondió ADB. Reintentando…"
             return false
         } finally { scanning = false }
+    }
+
+    /** Barrido paralelo de puertos abiertos (TCP connect) de un host. Rápido: cerrado = rechazo instantáneo. */
+    private fun scanOpenPorts(host: String): List<Int> {
+        val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(96)
+        try {
+            for (p in 1024..65535) {
+                if (!autoRunning) break
+                pool.execute {
+                    if (!autoRunning) return@execute
+                    try {
+                        java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, p), 200) }
+                        open.add(p)
+                    } catch (_: Throwable) {}
+                }
+            }
+            pool.shutdown()
+            pool.awaitTermination(40, TimeUnit.SECONDS)
+        } finally { runCatching { pool.shutdownNow() } }
+        return open.sorted()
     }
 
     fun stopAutoAdb() {
