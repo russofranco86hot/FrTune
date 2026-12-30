@@ -216,9 +216,18 @@ object Priv {
      * Diagnóstico avanzado CON privilegio (Shizuku/root/ADB): ejecuta ss/netstat/getprop como shell
      * para ver en qué dirección y puerto escucha adbd de verdad (lo que /proc no deja ver a la app).
      */
-    fun adbSocketDiag(): String {
+    fun adbSocketDiag(ctx: Context): String {
         if (!privileged()) return "Necesita ADB o Shizuku activo. Primero pulsa «Conectar con Shizuku» (Shizuku ya está activo en tu teléfono)."
         val out = StringBuilder()
+        // mDNS del puerto de conexión AHORA, para cruzarlo con lo que escucha el sistema.
+        val mdns = java.util.concurrent.CopyOnWriteArrayList<String>()
+        runCatching {
+            val d = com.frtune.toolkit.adb.AdbDiscovery(ctx.applicationContext, com.frtune.toolkit.adb.AdbDiscovery.CONNECT) { list ->
+                list.forEach { val s = "${it.host}:${it.port}"; if (s !in mdns) mdns.add(s) }
+            }
+            d.start(); Thread.sleep(4500); d.stop()
+        }
+        out.append("— mDNS connect AHORA —\n").append(if (mdns.isEmpty()) "(nada)" else mdns.joinToString(" ")).append("\n\n")
         val cmds = listOf(
             "ss -H -ltn" to "ss (LISTEN)",
             "toybox netstat -ltn" to "netstat (LISTEN)",
