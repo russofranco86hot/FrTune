@@ -38,6 +38,8 @@ class AdbConnection(private val host: String, private val port: Int) {
     private companion object {
         const val A_CNXN = 0x4e584e43; const val A_OPEN = 0x4e45504f; const val A_OKAY = 0x59414b4f
         const val A_CLSE = 0x45534c43; const val A_WRTE = 0x45545257; const val A_STLS = 0x534C5453
+        const val A_AUTH = 0x48545541  // "AUTH" (LE): reto de autenticación por clave RSA
+        const val ADB_AUTH_TOKEN = 1; const val ADB_AUTH_SIGNATURE = 2; const val ADB_AUTH_RSAPUBLICKEY = 3
         const val A_VERSION = 0x01000001; const val A_STLS_VERSION = 0x01000000
         const val MAX_PAYLOAD = 1024 * 1024
         // Subprotocolo shell v2 (AOSP shell_protocol.h): id (1 byte) + longitud (uint32 LE) + datos.
@@ -51,9 +53,22 @@ class AdbConnection(private val host: String, private val port: Int) {
         write(A_CNXN, A_VERSION, MAX_PAYLOAD, "host::features=shell_v2,cmd".toByteArray() + 0)
         var m = read()
         if (m.cmd == A_STLS) {
+            // Camino TLS (depuración inalámbrica de Android 11+).
             write(A_STLS, A_STLS_VERSION, 0, ByteArray(0))
             upgradeTls(s)
             m = read()
+        } else if (m.cmd == A_AUTH && m.arg0 == ADB_AUTH_TOKEN) {
+            // Camino de autenticación por clave RSA (flujo "depuración USB"), EXACTO como Shizuku:
+            // firmamos el token; si adbd no acepta aún, enviamos la clave pública, lo que dispara el
+            // diálogo "¿Permitir depuración USB?" en el teléfono. Damos tiempo a que lo autorices.
+            write(A_AUTH, ADB_AUTH_SIGNATURE, 0, AdbCrypto.sign(m.payload))
+            m = read()
+            if (m.cmd != A_CNXN) {
+                runCatching { active?.soTimeout = 180_000 }
+                write(A_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, AdbCrypto.adbPublicKeyBytes())
+                m = read()
+                runCatching { active?.soTimeout = 30_000 }
+            }
         }
         if (m.cmd != A_CNXN) error("Respuesta inesperada del dispositivo (0x%08x); ¿emparejado?".format(m.cmd))
         negotiated = true

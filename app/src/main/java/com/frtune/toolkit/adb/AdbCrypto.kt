@@ -73,4 +73,34 @@ object AdbCrypto {
         val enc = AndroidPubkey.encode(pub.modulus, pub.publicExponent)
         return Base64.getEncoder().encodeToString(enc) + " frtune@android"
     }
+
+    /** Clave pública para el mensaje A_AUTH RSAPUBLICKEY (terminada en NUL), como hace adb. */
+    fun adbPublicKeyBytes(): ByteArray = (publicKeyString() + "\u0000").toByteArray(Charsets.US_ASCII)
+
+    /**
+     * Firma el token de A_AUTH con la clave privada RSA, EXACTO como el AdbKey de Shizuku:
+     * `RSA/ECB/NoPadding` tras anteponer el relleno PKCS#1 v1.5 con el DigestInfo de SHA‑1.
+     * Es la firma que autoriza la conexión (el equivalente a "¿Permitir depuración USB?").
+     */
+    fun sign(token: ByteArray): ByteArray {
+        ensure()
+        val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, kp!!.private)
+        cipher.update(SIGN_PADDING)
+        return cipher.doFinal(token)
+    }
+
+    // Relleno PKCS#1 v1.5 para firma de un digest SHA‑1 con clave de 2048 bits (236 bytes;
+    // + el token de 20 bytes = 256). 0x00 0x01, 218×0xFF, 0x00, y el DigestInfo de SHA‑1.
+    private val SIGN_PADDING: ByteArray = run {
+        val digestInfo = byteArrayOf(
+            0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
+        )
+        val out = ByteArray(236)
+        out[0] = 0x00; out[1] = 0x01
+        for (i in 2 until 220) out[i] = 0xFF.toByte()
+        out[220] = 0x00
+        System.arraycopy(digestInfo, 0, out, 221, digestInfo.size)
+        out
+    }
 }
