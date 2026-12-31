@@ -262,6 +262,19 @@ object Priv {
     fun autoConnectAdb(ctx: Context) {
         if (adb != null) { stat("✓ Ya conectado"); return }
         stopAutoAdb()
+        // PRE-VUELO: sin ACCESS_LOCAL_NETWORK este equipo RECHAZA toda conexión a adbd (incluso a
+        // 127.0.0.1), aunque el puerto esté vivo — lo probó el diagnóstico (shell conecta, la app no).
+        // Y el permiso SOLO surte efecto al reiniciar la app. Si falta, no tiene sentido insistir.
+        val lanPerm = runCatching {
+            ctx.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (!lanPerm) {
+            stat("✗ Falta el permiso «Red local» (o se reseteó al borrar datos/forzar cierre). " +
+                "Concédelo y luego CIERRA FrTune del todo (deslízala de Recientes) y ábrela de nuevo: " +
+                "el permiso solo se aplica al reiniciar. NO borres datos (perderías el emparejamiento).")
+            return
+        }
         stat("Buscando el puerto de depuración de este equipo…")
         val app = ctx.applicationContext
         autoRunning = true
@@ -350,7 +363,7 @@ object Priv {
                 }
                 if (autoRunning && adb == null) {
                     val resumen = lastErr.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" }
-                    stat("No conecté en 100 s. Último resultado por puerto → $resumen · Verifica que «Depuración inalámbrica» siga activada y reintenta.")
+                    stat("No conecté en 100 s. Último resultado → $resumen · El permiso «Red local» está concedido pero adbd rechaza las conexiones: CIERRA FrTune POR COMPLETO (deslízala de Recientes) y vuelve a abrir — el permiso solo se aplica al reiniciar el proceso. NO borres datos. Verifica también que «Depuración inalámbrica» siga activa.")
                 }
             } catch (t: Throwable) {
                 stat("Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta.")
