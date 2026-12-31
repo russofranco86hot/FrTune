@@ -154,6 +154,13 @@ fun AccesoScreen() {
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Diagnóstico avanzado (con Shizuku/ADB)") }
+                    OutlinedButton(
+                        onClick = {
+                            adbMsg = "Capturando 30 s… ABRE SHIZUKU Y PULSA «REINICIAR» AHORA."
+                            job.run("Capturando logcat…") { val d = io { Priv.captureShizukuConnect(c) }; adbMsg = d; Priv.pushLog(d) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Capturar conexión de Shizuku (logcat 30 s)") }
                 } else {
                     OutlinedButton({ Priv.disconnectAdb(); adbMsg = "" }) { Text("Desconectar") }
                 }

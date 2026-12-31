@@ -551,6 +551,23 @@ object Priv {
     }
 
     /**
+     * VERDAD EN CRUDO: captura el logcat ~30 s mientras el usuario reinicia la conexión de Shizuku,
+     * para ver EXACTO a qué host:puerto conecta Shizuku (una app, igual que FrTune) y si usa A_STLS o
+     * A_AUTH. Si Shizuku conecta y FrTune no, aquí se ve la diferencia concreta. Necesita Shizuku.
+     */
+    fun captureShizukuConnect(ctx: Context): String {
+        if (!privileged()) return "Necesita Shizuku activo."
+        runCatching { exec("logcat -c", 10) }
+        // Captura filtrada durante 30 s (el usuario debe reiniciar Shizuku en esa ventana).
+        val cmd = "timeout 30 logcat -v time 2>&1 | grep -iE " +
+            "'adbclient|adbmdns|adbkey|pairing|starter|a_cnxn|a_stls|a_auth|cnxn|stls|handshake|" +
+            "connect|refused|econn|:4[0-9]{4}|:3[0-9]{4}' | head -140"
+        val out = runCatching { exec(cmd, 45) }.getOrNull()?.out ?: ""
+        return ("— logcat durante la reconexión de Shizuku —\n" +
+            out.ifBlank { "(sin líneas; ¿reiniciaste Shizuku durante la captura?)" }).take(4000).trim()
+    }
+
+    /**
      * Diagnóstico avanzado CON privilegio (Shizuku/root/ADB): ejecuta ss/netstat/getprop como shell
      * para ver en qué dirección y puerto escucha adbd de verdad (lo que /proc no deja ver a la app).
      */
