@@ -557,14 +557,16 @@ object Priv {
      */
     fun captureShizukuConnect(ctx: Context): String {
         if (!privileged()) return "Necesita Shizuku activo."
-        runCatching { exec("logcat -c", 10) }
-        // Captura filtrada durante 30 s (el usuario debe reiniciar Shizuku en esa ventana).
-        val cmd = "timeout 30 logcat -v time 2>&1 | grep -iE " +
-            "'adbclient|adbmdns|adbkey|pairing|starter|a_cnxn|a_stls|a_auth|cnxn|stls|handshake|" +
-            "connect|refused|econn|:4[0-9]{4}|:3[0-9]{4}' | head -140"
-        val out = runCatching { exec(cmd, 45) }.getOrNull()?.out ?: ""
-        return ("— logcat durante la reconexión de Shizuku —\n" +
-            out.ifBlank { "(sin líneas; ¿reiniciaste Shizuku durante la captura?)" }).take(4000).trim()
+        runCatching { exec("logcat -b all -c", 10) }
+        // Captura 35 s de TODOS los búferes (el release de Shizuku no emite sus Log.d, así que miramos
+        // adbd y el sistema de depuración inalámbrica, que sí registran el puerto y la autenticación).
+        val cmd = "timeout 35 logcat -b all -v time 2>&1 | grep -iE " +
+            "'adbd|adbwifi|adbdebugg|AdbDebuggingManager|wireless.?debug|tls.?server|" +
+            "authoriz|pairing|mdns|tcp.?port|shizuku|starter|moe\\.shizuku|connect|refused|" +
+            "listen|:[0-9]{4,5}' | grep -ivE 'dropbox|statsd|GraphicsStats' | head -200"
+        val out = runCatching { exec(cmd, 50) }.getOrNull()?.out ?: ""
+        return ("— logcat (sistema+adbd) durante la reconexión de Shizuku —\n" +
+            out.ifBlank { "(sin líneas; ¿reiniciaste Shizuku durante la captura?)" }).take(5000).trim()
     }
 
     /**
