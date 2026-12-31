@@ -138,6 +138,9 @@ object Priv {
 
     fun clearAdbLog() { adbLog.value = "" }
 
+    /** Añade un bloque de texto al registro copiable (para diagnósticos largos). */
+    fun pushLog(s: String) { adbLog.value = (adbLog.value + s + "\n").takeLast(12000) }
+
     /**
      * Prueba concluyente: ¿puede FrTune conectarse por loopback a un socket PROPIO (mismo UID) y a uno
      * de OTRO proceso? En Android 15+ la Protección de Red Local puede rechazar las conexiones a
@@ -580,6 +583,25 @@ object Priv {
                 line.append("$h→$probe  ")
             }
             out.append(line).append('\n')
+        }
+        // PRUEBA DECISIVA DE UID: el MISMO connect pero DESDE EL SHELL (UID shell, vía Shizuku).
+        // Si el shell conecta (OK) y FrTune (UID app, arriba) es rechazado, queda PROBADO que adbd
+        // bloquea a las apps por UID y no hay vía desde una app sin privilegios.
+        out.append("\n— connect DESDE EL SHELL (UID shell) a cada puerto (OK=acepta, NO=rechaza) —\n")
+        val sports = listenPorts.take(12).joinToString(" ")
+        val shosts = (listOf("::1", "127.0.0.1") + wifiIps).joinToString(" ")
+        if (sports.isBlank()) out.append("(sin puertos)\n")
+        else {
+            val script = "for P in $sports; do for H in $shosts; do if echo | timeout 2 toybox nc \$H \$P >/dev/null 2>&1; then echo \$H:\$P=OK; else echo \$H:\$P=NO; fi; done; done"
+            val shellOut = runCatching { exec(script, 90) }.getOrNull()?.out ?: ""
+            out.append(shellOut.ifBlank { "(sin salida / toybox nc no disponible)" }.take(1100)).append('\n')
+        }
+        // Y el puerto EXACTO que anuncia el mDNS ahora, probado desde el shell (lo más fiel a Shizuku).
+        val mport = mdns.firstOrNull()?.substringAfterLast(':')?.toIntOrNull()
+        if (mport != null) {
+            val sc = "for H in $shosts; do if echo | timeout 2 toybox nc \$H $mport >/dev/null 2>&1; then echo mDNS \$H:$mport=OK; else echo mDNS \$H:$mport=NO; fi; done"
+            val o = runCatching { exec(sc, 40) }.getOrNull()?.out ?: ""
+            out.append(o.ifBlank { "(sin salida)" }.take(300)).append('\n')
         }
         val props = runCatching { exec("getprop | grep -iE 'adb|tls' | head -15") }.getOrNull()?.out ?: ""
         out.append("\n— props adb —\n").append(props.ifBlank { "(vacío)" }.take(400))

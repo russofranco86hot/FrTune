@@ -150,7 +150,7 @@ fun AccesoScreen() {
                     OutlinedButton(
                         onClick = {
                             adbMsg = "Diagnóstico avanzado…"
-                            job.run("Diagnóstico ADB…") { val d = io { Priv.adbSocketDiag(c) }; adbMsg = d }
+                            job.run("Diagnóstico ADB…") { val d = io { Priv.adbSocketDiag(c) }; adbMsg = d; Priv.pushLog(d) }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Diagnóstico avanzado (con Shizuku/ADB)") }
