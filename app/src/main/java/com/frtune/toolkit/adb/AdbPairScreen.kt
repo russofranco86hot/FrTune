@@ -42,21 +42,20 @@ fun AdbPairScreen() {
                 Text("2) En la otra mitad: Ajustes → Opciones de desarrollador → Depuración inalámbrica → «Vincular dispositivo con código de vinculación».", color = Ash)
                 Text("3) La IP y el puerto se autocompletan aquí abajo (detección automática). Solo escribe el código de 6 cifras y pulsa Emparejar.", color = Ash)
             }
-            DiscoverPanel(AdbDiscovery.PAIRING) { h, p -> host = h; port = p.toString() }
-            Panel("Dispositivo objetivo") {
-                Text("Si la detección automática no rellena IP/puerto, cópialos del cuadro de vinculación. El código siempre hay que escribirlo a mano.", color = Ash)
-                Field(host, { host = it }, "IP (p. ej. 192.168.1.50)")
-                Field(port, { port = it.filter(Char::isDigit) }, "Puerto de vinculación (p. ej. 37123)")
+            Panel("Escribe el puerto y el código del cuadro de vinculación") {
+                Text("En el cuadro «Vincular dispositivo con un código de vinculación» verás «Dirección IP y puerto» (p. ej. 192.168.1.33:42501) y un código de 6 cifras. Escribe AQUÍ solo el PUERTO (la parte tras los dos puntos) y el código. FrTune empareja por 127.0.0.1 (loopback), sin mDNS ni permiso — como Shizuku.", color = Ash)
+                Field(port, { port = it.filter(Char::isDigit) }, "Puerto de vinculación (p. ej. 42501)")
                 Field(code, { code = it.filter(Char::isDigit).take(6) }, "Código de 6 cifras")
             }
             Button(
                 onClick = {
                     val p = port.toIntOrNull()
-                    if (host.isBlank() || p == null || code.length != 6) { c.toast("Completa IP, puerto y código"); return@Button }
-                    log.clear(); log += "Emparejando con $host:$p…"
-                    AdbPrefs.saveHost(c, host.trim()); AdbPrefs.savePairPort(c, port)
+                    if (p == null || code.length != 6) { c.toast("Completa puerto y código"); return@Button }
+                    log.clear(); log += "Emparejando por loopback con 127.0.0.1:$p…"
+                    AdbPrefs.savePairPort(c, port)
                     job.run("Emparejando…") {
-                        val r = io { AdbPairing.pair(host.trim(), p, code) }
+                        var r = io { AdbPairing.pair("127.0.0.1", p, code) }
+                        if (!r.ok) r = io { AdbPairing.pair("::1", p, code) }
                         if (r.ok) { log += "✓ Emparejado. Dispositivo: ${r.deviceGuid ?: "(sin GUID)"}"
                             // Conectar YA, sin pausa ni cambio de pantalla: el puerto de conexión solo acepta
                             // en una ventana corta tras emparejar en algunos equipos (patrón de LocalDeX).

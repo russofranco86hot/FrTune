@@ -108,22 +108,22 @@ fun AccesoScreen() {
                             OutlinedButton({ Priv.clearAdbLog() }, modifier = Modifier.weight(1f)) { Text("Limpiar log") }
                         }
                     }
-                    Text("— o a mano —", color = Ash, style = MaterialTheme.typography.bodySmall)
-                    DiscoverPanel(AdbDiscovery.CONNECT) { h, p -> host = h; cport = p.toString() }
-                    Field(host, { host = it }, "IP de este teléfono (p. ej. 192.168.1.33)")
-                    Field(cport, { cport = it.filter(Char::isDigit) }, "Puerto de depuración (el de la pantalla principal)")
+                    Text("— o a mano (por loopback, como Shizuku) —", color = Ash, style = MaterialTheme.typography.bodySmall)
+                    Text("Escribe el PUERTO que ves en Ajustes → Depuración inalámbrica → «Dirección IP y puerto» (la parte tras los dos puntos). FrTune conecta por 127.0.0.1 (loopback), sin mDNS ni permiso.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                    Field(cport, { cport = it.filter(Char::isDigit) }, "Puerto de depuración (p. ej. 46139)")
                     Button(
-                        enabled = host.isNotBlank() && cport.toIntOrNull() != null,
+                        enabled = cport.toIntOrNull() != null,
                         onClick = {
                             val p = cport.toIntOrNull() ?: return@Button
-                            adbMsg = "Conectando…"; AdbPrefs.saveHost(c, host.trim()); AdbPrefs.saveConnPort(c, cport)
+                            adbMsg = "Conectando por loopback a 127.0.0.1:$p…"; AdbPrefs.saveConnPort(c, cport)
                             job.run("Conectando ADB…") {
-                                val r = io { Priv.connectAdb(host.trim(), p) }
+                                var r = io { Priv.connectAdb("127.0.0.1", p) }
+                                if (r.isFailure) r = io { Priv.connectAdb("::1", p) }
                                 adbMsg = if (r.isSuccess) "✓ Conectado. FrTune ya tiene ADB." else "✗ ${r.exceptionOrNull()?.message ?: "falló"}"
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Conectar y activar ADB") }
+                    ) { Text("Conectar y activar ADB (loopback)") }
                     OutlinedButton(
                         onClick = {
                             adbMsg = "Diagnosticando…"
