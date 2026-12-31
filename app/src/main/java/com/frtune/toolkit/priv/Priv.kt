@@ -158,6 +158,7 @@ object Priv {
                 stat("prop persist.adb.tcp.port = '${getprop("persist.adb.tcp.port")}'")
                 stat("prop persist.adb.tls_server.enable = '${getprop("persist.adb.tls_server.enable")}'")
 
+                stat("IPv6 propias: ${localIPv6().joinToString(", ").ifBlank { "(ninguna)" }}")
                 // 1) Socket PROPIO (mismo UID): levantamos un ServerSocket y nos conectamos a él.
                 runCatching {
                     java.net.ServerSocket().use { ss ->
@@ -213,6 +214,15 @@ object Priv {
         }
         return (listOf("127.0.0.1") + lan).distinct()
     }
+
+    /** IPv6 propias utilizables (globales/privadas, sin loopback ni link-local que requieren scope). */
+    private fun localIPv6(): List<String> = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().asSequence().flatMap { ni ->
+            ni.inetAddresses.asSequence()
+        }.filter { it is java.net.Inet6Address && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isAnyLocalAddress }
+            .map { it.hostAddress?.substringBefore('%') ?: "" }.filter { it.isNotBlank() }
+            .distinct().toList()
+    }.getOrDefault(emptyList())
 
     @Volatile private var selfMdns: com.frtune.toolkit.adb.AdbMdns? = null
     @Volatile private var attempting = false
@@ -270,7 +280,9 @@ object Priv {
         autoThread = Thread {
             val probe = java.util.concurrent.Executors.newCachedThreadPool()
             try {
-                val hosts = listOf("127.0.0.1") + wifiIps
+                // IPv6 PRIMERO: el `ss` mostró que adbd escucha en `*` (IPv6 ::), por eso el connect
+                // IPv4 (127.0.0.1) era rechazado aunque el puerto escuchaba. [::1] es el loopback IPv6.
+                val hosts = listOf("::1", "127.0.0.1") + localIPv6() + wifiIps
                 val lastErr = java.util.concurrent.ConcurrentHashMap<String, String>()
                 var rounds = 0
                 var lastLog = 0L
@@ -279,10 +291,10 @@ object Priv {
                     // Tras ~12 s de fallar el puerto del mDNS, barrido PROFUNDO de la IP Wi-Fi con el
                     // handshake ADB real: adbd escucha de verdad en un puerto alto aleatorio de la IP
                     // Wi-Fi (lo vimos en `ss`), DISTINTO del que anuncia el mDNS. Se hace una sola vez.
-                    if (!deepDone && wifiIps.isNotEmpty() && System.currentTimeMillis() - started > 12_000) {
+                    if (!deepDone && System.currentTimeMillis() - started > 12_000) {
                         deepDone = true
-                        stat("Barrido profundo de la IP Wi-Fi buscando adbd (puede tardar ~1 min)…")
-                        if (deepSweepWifiAdb(wifiIps)) {
+                        stat("Barrido profundo (IPv6 + Wi-Fi) buscando adbd (puede tardar ~1 min)…")
+                        if (deepSweepWifiAdb(listOf("::1") + localIPv6() + wifiIps)) {
                             stat("✓ Conectado por barrido profundo. FrTune ya tiene ADB.")
                             autoRunning = false; return@Thread
                         }
