@@ -262,24 +262,10 @@ object Priv {
     fun autoConnectAdb(ctx: Context) {
         if (adb != null) { stat("✓ Ya conectado"); return }
         stopAutoAdb()
-        // PRE-VUELO: sin ACCESS_LOCAL_NETWORK este equipo RECHAZA toda conexión a adbd (incluso a
-        // 127.0.0.1), aunque el puerto esté vivo — lo probó el diagnóstico (shell conecta, la app no).
-        // Y el permiso SOLO surte efecto al reiniciar la app. Si falta, no tiene sentido insistir.
-        val lanPerm = runCatching {
-            ctx.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
-                PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        if (!lanPerm) {
-            stat("✗ Falta el permiso «Red local» (o se reseteó al borrar datos/forzar cierre). " +
-                "Concédelo y luego CIERRA FrTune del todo (deslízala de Recientes) y ábrela de nuevo: " +
-                "el permiso solo se aplica al reiniciar. NO borres datos (perderías el emparejamiento).")
-            return
-        }
-        stat("Buscando el puerto de depuración de este equipo…")
+        stat("Buscando el puerto de depuración de este equipo (como Shizuku, por loopback)…")
         val app = ctx.applicationContext
         autoRunning = true
         val started = System.currentTimeMillis()
-        val wifiIps = scanTargets().filter { it != "127.0.0.1" }  // LAN privada, sin VPN/CGNAT
         // El mDNS anuncia el puerto ~1 s ANTES de que adbd empiece a escuchar (carrera announce-before-
         // listen) y adbd rota el puerto. Un connect de prueba previo (escaneo) "quema" el puerto. La vía
         // que funciona (como Shizuku) es INSISTIR con el handshake REAL sobre los puertos anunciados, de
@@ -296,27 +282,14 @@ object Priv {
         autoThread = Thread {
             val probe = java.util.concurrent.Executors.newCachedThreadPool()
             try {
-                // IPv6 PRIMERO: el `ss` mostró que adbd escucha en `*` (IPv6 ::), por eso el connect
-                // IPv4 (127.0.0.1) era rechazado aunque el puerto escuchaba. [::1] es el loopback IPv6.
-                val hosts = listOf("::1", "127.0.0.1") + localIPv6() + wifiIps
+                // SOLO loopback, EXACTO como Shizuku (AdbClient host="127.0.0.1"). El loopback está
+                // exento de la Protección de Red Local, así que no necesita ACCESS_LOCAL_NETWORK. Nada
+                // de LAN/IPv6 global: eso sí caería bajo la política de red local.
+                val hosts = listOf("127.0.0.1", "::1")
                 val lastErr = java.util.concurrent.ConcurrentHashMap<String, String>()
                 var rounds = 0
                 var lastLog = 0L
-                var deepDone = false
                 while (autoRunning && adb == null && System.currentTimeMillis() - started < 140_000) {
-                    // Tras ~12 s de fallar el puerto del mDNS, barrido PROFUNDO de la IP Wi-Fi con el
-                    // handshake ADB real: adbd escucha de verdad en un puerto alto aleatorio de la IP
-                    // Wi-Fi (lo vimos en `ss`), DISTINTO del que anuncia el mDNS. Se hace una sola vez.
-                    if (!deepDone && System.currentTimeMillis() - started > 12_000) {
-                        deepDone = true
-                        stat("Barrido profundo (IPv6 + Wi-Fi) buscando adbd (puede tardar ~1 min)…")
-                        if (deepSweepWifiAdb(listOf("::1") + localIPv6() + wifiIps)) {
-                            stat("✓ Conectado por barrido profundo. FrTune ya tiene ADB.")
-                            autoRunning = false; return@Thread
-                        }
-                        if (!autoRunning || adb != null) break
-                        stat("Barrido profundo sin éxito. Sigo insistiendo en el puerto del mDNS…")
-                    }
                     // Candidatos SOLO del mDNS (y de la propiedad del sistema, si existiera). El puerto que
                     // anuncia el mDNS hay que atacarlo AL INSTANTE y sin pausa (como Shizuku): adbd lo abre
                     // en una ventana breve tras anunciarlo. Nada de escaneo previo (solo hallaba sockets
@@ -363,7 +336,7 @@ object Priv {
                 }
                 if (autoRunning && adb == null) {
                     val resumen = lastErr.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" }
-                    stat("No conecté en 100 s. Último resultado → $resumen · El permiso «Red local» está concedido pero adbd rechaza las conexiones: CIERRA FrTune POR COMPLETO (deslízala de Recientes) y vuelve a abrir — el permiso solo se aplica al reiniciar el proceso. NO borres datos. Verifica también que «Depuración inalámbrica» siga activa.")
+                    stat("No conecté en 100 s. Último resultado → $resumen · Verifica que «Depuración inalámbrica» siga activa y que acabes de emparejar; vuelve a emparejar y reintenta.")
                 }
             } catch (t: Throwable) {
                 stat("Búsqueda interrumpida (${t.javaClass.simpleName}). Reintenta.")
