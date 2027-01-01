@@ -174,6 +174,7 @@ object ShareInternet {
         val okH = runCatching { h.start() }.isSuccess
         val okS = runCatching { s.start() }.isSuccess
         http = h; socks = s
+        ShareStats.reset(); ShareStats.startTicker()
         running.value = true
         val host = hostAddress(via)
         info.value = buildString {
@@ -187,6 +188,7 @@ object ShareInternet {
     }
 
     fun stop(ctx: Context) {
+        ShareStats.stopTicker()
         runCatching { http?.stop() }; http = null
         runCatching { socks?.stop() }; socks = null
         if (groupCreated) runCatching { channel?.let { p2p?.removeGroup(it, null) } }
@@ -271,6 +273,87 @@ internal fun readFully(ins: InputStream, buf: ByteArray) {
     while (off < buf.size) { val n = ins.read(buf, off, buf.size - off); if (n < 0) throw java.io.EOFException(); off += n }
 }
 
+internal fun copyCounted(i: InputStream, o: OutputStream, onN: (Int) -> Unit) {
+    val buf = ByteArray(16384)
+    try { while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); o.flush(); onN(n) } } catch (_: Throwable) {}
+}
+
+internal fun pipeCounted(client: Socket, up: Socket, ip: String) {
+    val t = Thread { copyCounted(client.getInputStream(), up.getOutputStream()) { ShareStats.addUp(ip, it) } }.apply { isDaemon = true }
+    t.start()
+    copyCounted(up.getInputStream(), client.getOutputStream()) { ShareStats.addDown(ip, it) }
+    runCatching { t.join(800) }
+    runCatching { client.close() }; runCatching { up.close() }
+}
+
+/** Contabilidad por dispositivo (IP en la subred del grupo): consumo, conexiones, servicios y límite. */
+object ShareStats {
+    class Dev(val ip: String) {
+        @Volatile var up = 0L
+        @Volatile var down = 0L
+        val conns = java.util.concurrent.atomic.AtomicInteger(0)
+        val services = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        @Volatile var overLimit = false
+        val total get() = up + down
+    }
+
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Dev>()
+    val devices = MutableStateFlow<List<Snapshot>>(emptyList())
+    @Volatile var limitBytes = 0L   // 0 = sin límite (por dispositivo, subida+bajada)
+    private var ticker: Thread? = null
+
+    class Snapshot(val ip: String, val up: Long, val down: Long, val conns: Int, val services: List<String>, val overLimit: Boolean)
+
+    /** Registra una conexión nueva. Devuelve false si el dispositivo superó su límite (hay que rechazarla). */
+    fun onOpen(ip: String, host: String): Boolean {
+        val d = map.getOrPut(ip) { Dev(ip) }
+        serviceOf(host)?.let { if (d.services.size < 12) d.services.add(it) }
+        if (limitBytes > 0 && d.total >= limitBytes) { d.overLimit = true; return false }
+        d.conns.incrementAndGet()
+        return true
+    }
+
+    fun onClose(ip: String) { map[ip]?.conns?.decrementAndGet() }
+    fun addUp(ip: String, n: Int) { map[ip]?.let { it.up += n; markLimit(it) } }
+    fun addDown(ip: String, n: Int) { map[ip]?.let { it.down += n; markLimit(it) } }
+    private fun markLimit(d: Dev) { if (limitBytes > 0 && d.total >= limitBytes) d.overLimit = true }
+
+    fun reset() { map.clear(); publish() }
+
+    fun startTicker() {
+        if (ticker != null) return
+        ticker = Thread {
+            try { while (!Thread.interrupted()) { publish(); Thread.sleep(1000) } } catch (_: Throwable) {}
+        }.apply { isDaemon = true; start() }
+    }
+    fun stopTicker() { ticker?.interrupt(); ticker = null }
+
+    private fun publish() {
+        devices.value = map.values
+            .map { Snapshot(it.ip, it.up, it.down, it.conns.get(), it.services.toList(), it.overLimit) }
+            .sortedByDescending { it.up + it.down }
+    }
+
+    /** Adivina el servicio/app por el dominio de destino (lo único que el anfitrión puede saber). */
+    private fun serviceOf(host: String): String? {
+        val h = host.lowercase()
+        val hit = listOf(
+            "whatsapp" to "WhatsApp", "wa.me" to "WhatsApp",
+            "google" to "Google", "gmail" to "Gmail", "gstatic" to "Google", "ggpht" to "Google",
+            "youtube" to "YouTube", "ytimg" to "YouTube", "googlevideo" to "YouTube",
+            "instagram" to "Instagram", "cdninstagram" to "Instagram",
+            "facebook" to "Facebook", "fbcdn" to "Facebook", "fbsbx" to "Facebook",
+            "tiktok" to "TikTok", "tiktokcdn" to "TikTok", "musical" to "TikTok",
+            "telegram" to "Telegram", "t.me" to "Telegram",
+            "spotify" to "Spotify", "netflix" to "Netflix", "nflx" to "Netflix",
+            "apple" to "Apple", "icloud" to "Apple", "microsoft" to "Microsoft",
+            "twitter" to "X/Twitter", "twimg" to "X/Twitter", "x.com" to "X/Twitter",
+            "whatsapp.net" to "WhatsApp", "snapchat" to "Snapchat",
+        ).firstOrNull { h.contains(it.first) }
+        return hit?.second ?: host.substringBefore(':').takeIf { it.isNotBlank() && it.any { c -> c.isLetter() } }
+    }
+}
+
 /** Proxy HTTP/HTTPS mínimo: CONNECT (túnel TLS) y HTTP absoluto; re‑origina por la red indicada. */
 class ProxyServer(private val port: Int, private val upstream: () -> Network?) {
     @Volatile private var alive = false
@@ -295,6 +378,8 @@ class ProxyServer(private val port: Int, private val upstream: () -> Network?) {
 
     private fun handle(client: Socket) {
         count.incrementAndGet(); onClients()
+        val ip = client.inetAddress?.hostAddress ?: "?"
+        var opened = false
         try {
             client.soTimeout = 30000
             val cin = client.getInputStream()
@@ -309,13 +394,17 @@ class ProxyServer(private val port: Int, private val upstream: () -> Network?) {
                 val idx = target.lastIndexOf(':')
                 val host = if (idx > 0) target.substring(0, idx) else target
                 val p = if (idx > 0) target.substring(idx + 1).toIntOrNull() ?: 443 else 443
+                if (!ShareStats.onOpen(ip, host)) { reply(client, "503 Limite de datos alcanzado"); return }
+                opened = true
                 val up = originSocket(net, host, p) ?: run { reply(client, "502 Bad Gateway"); return }
                 client.getOutputStream().apply { write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray()); flush() }
-                pipeSockets(client, up)
+                pipeCounted(client, up, ip)
             } else {
                 val uri = runCatching { java.net.URI(target) }.getOrNull()
                 val host = uri?.host ?: run { reply(client, "400 Bad Request"); return }
                 val p = if (uri.port > 0) uri.port else 80
+                if (!ShareStats.onOpen(ip, host)) { reply(client, "503 Limite de datos alcanzado"); return }
+                opened = true
                 val path = (uri.rawPath?.ifEmpty { "/" } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
                 val up = originSocket(net, host, p) ?: run { reply(client, "502 Bad Gateway"); return }
                 val req = StringBuilder("$method $path $ver\r\n")
@@ -329,11 +418,12 @@ class ProxyServer(private val port: Int, private val upstream: () -> Network?) {
                 if (!hasHost) req.append("Host: $host\r\n")
                 req.append("\r\n")
                 up.getOutputStream().apply { write(req.toString().toByteArray()); flush() }
-                pipeSockets(client, up)
+                pipeCounted(client, up, ip)
             }
         } catch (_: Throwable) {
         } finally {
             runCatching { client.close() }
+            if (opened) ShareStats.onClose(ip)
             count.decrementAndGet(); onClients()
         }
     }
@@ -378,6 +468,8 @@ class Socks5Server(private val port: Int, private val upstream: () -> Network?) 
 
     private fun handle(client: Socket) {
         count.incrementAndGet(); onClients()
+        val ip = client.inetAddress?.hostAddress ?: "?"
+        var opened = false
         try {
             client.soTimeout = 30000
             val ins = client.getInputStream()
@@ -397,12 +489,15 @@ class Socks5Server(private val port: Int, private val upstream: () -> Network?) 
             } ?: run { fail(out, 0x08); return }
             val hi = ins.read(); val lo = ins.read(); val p = (hi shl 8) or lo
             if (cmd != 0x01) { fail(out, 0x07); return }    // solo CONNECT
+            if (!ShareStats.onOpen(ip, host)) { fail(out, 0x02); return }  // límite: no permitido
+            opened = true
             val up = originSocket(upstream(), host, p) ?: run { fail(out, 0x05); return }
             out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0)); out.flush() // OK, BND 0.0.0.0:0
-            pipeSockets(client, up)
+            pipeCounted(client, up, ip)
         } catch (_: Throwable) {
         } finally {
             runCatching { client.close() }
+            if (opened) ShareStats.onClose(ip)
             count.decrementAndGet(); onClients()
         }
     }

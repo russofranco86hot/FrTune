@@ -36,6 +36,8 @@ fun HotspotScreen() {
     val sharing by ShareInternet.running.collectAsStateWithLifecycle()
     val shareInfo by ShareInternet.info.collectAsStateWithLifecycle()
     val shareClients by ShareInternet.clients.collectAsStateWithLifecycle()
+    val devices by ShareStats.devices.collectAsStateWithLifecycle()
+    var limitMb by remember { mutableStateOf("") }
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
         else c.toast("Sin permiso de ubicación no se puede crear la zona local")
@@ -112,8 +114,24 @@ fun HotspotScreen() {
                     ) { Text("Empezar a compartir (sin root)") }
                 }
                 else {
-                    Text("Conexiones activas por el proxy: $shareClients", color = Good, style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton({ ShareInternet.stop(c) }, modifier = Modifier.fillMaxWidth()) { Text("Dejar de compartir") }
+                    Text("Dispositivos conectados: ${devices.size}  ·  conexiones activas: $shareClients", color = Good, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Field(limitMb, { limitMb = it.filter(Char::isDigit).take(6) }, "Límite por dispositivo (MB, 0 = sin límite)", modifier = Modifier.weight(2f))
+                        Button({ ShareStats.limitBytes = (limitMb.toLongOrNull() ?: 0L) * 1_048_576L; c.toast(if (ShareStats.limitBytes > 0) "Límite: $limitMb MB por dispositivo" else "Sin límite") }, modifier = Modifier.weight(1f)) { Text("Fijar") }
+                    }
+                    devices.forEach { d ->
+                        val mb = { x: Long -> "%.1f".format(x / 1_048_576.0) }
+                        Text(
+                            "📱 ${d.ip}${if (d.overLimit) "  ⛔ límite" else ""}\n" +
+                                "   ↓ ${mb(d.down)} MB · ↑ ${mb(d.up)} MB · total ${mb(d.up + d.down)} MB · ${d.conns} conex.\n" +
+                                (if (d.services.isNotEmpty()) "   Apps/servicios: ${d.services.take(6).joinToString(", ")}" else "   (sin tráfico aún)"),
+                            color = Ash, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ ShareStats.reset() }, modifier = Modifier.weight(1f)) { Text("Reiniciar contadores") }
+                        OutlinedButton({ ShareInternet.stop(c) }, modifier = Modifier.weight(1f)) { Text("Dejar de compartir") }
+                    }
                 }
                 if (shareInfo.isNotEmpty()) Mono(shareInfo)
                 Text("PASO A PASO (modo proxy, sirve para CUALQUIER dispositivo):", color = Good, style = MaterialTheme.typography.bodySmall)
