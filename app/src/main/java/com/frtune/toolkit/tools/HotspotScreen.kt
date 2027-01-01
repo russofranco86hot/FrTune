@@ -31,11 +31,13 @@ fun HotspotScreen() {
     val priv = lvl != PrivLevel.NONE
     var ttl by remember { mutableStateOf("64") }
     var out by remember { mutableStateOf("") }
+    var netName by remember { mutableStateOf("FrTune") }
+    var netPass by remember { mutableStateOf("frtune12345") }
     val sharing by ShareInternet.running.collectAsStateWithLifecycle()
     val shareInfo by ShareInternet.info.collectAsStateWithLifecycle()
     val shareClients by ShareInternet.clients.collectAsStateWithLifecycle()
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) job.run("Compartiendo…") { io { ShareInternet.start(c) } }
+        if (ok) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
         else c.toast("Sin permiso de ubicación no se puede crear la zona local")
     }
 
@@ -95,14 +97,20 @@ fun HotspotScreen() {
 
             Panel("3 · Compartir SIN root (automático, como NetShare)") {
                 Text("Crea un grupo Wi‑Fi DIRECT (como NetShare) y un proxy HTTP + SOCKS5 dentro de FrTune. Los dispositivos que se unan salen a internet A TRAVÉS del teléfono, que reenvía su tráfico como propio (mismo TTL/IP) → invisible, sin root. Wi‑Fi Direct CONVIVE con tu Wi‑Fi, así que sirve para compartir la Wi‑Fi de un hotel/crucero o tus datos móviles. En cada dispositivo hay que poner el proxy en los ajustes de esa Wi‑Fi.", color = Ash)
-                if (!sharing) Button(
-                    onClick = {
-                        val granted = c.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
-                        if (granted || priv) job.run("Compartiendo…") { io { ShareInternet.start(c) } }
-                        else locLauncher.launch("android.permission.ACCESS_FINE_LOCATION")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Empezar a compartir (sin root)") }
+                if (!sharing) {
+                    Field(netName, { netName = it.take(20) }, "Nombre de red (se verá como DIRECT-GO-…)")
+                    Field(netPass, { netPass = it.take(63) }, "Clave (8 a 63 caracteres)")
+                    if (netPass.length !in 8..63) Text("La clave debe tener entre 8 y 63 caracteres.", color = Amber, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        enabled = netPass.length in 8..63,
+                        onClick = {
+                            val granted = c.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
+                            if (granted || priv) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
+                            else locLauncher.launch("android.permission.ACCESS_FINE_LOCATION")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Empezar a compartir (sin root)") }
+                }
                 else {
                     Text("Conexiones activas por el proxy: $shareClients", color = Good, style = MaterialTheme.typography.bodySmall)
                     OutlinedButton({ ShareInternet.stop(c) }, modifier = Modifier.fillMaxWidth()) { Text("Dejar de compartir") }
