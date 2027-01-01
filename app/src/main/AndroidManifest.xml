@@ -107,6 +107,17 @@
         </service>
 
         <service
+            android:name=".tools.FrTuneVpn"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Recibir internet compartido desde otro teléfono con FrTune" />
+        </service>
+
+        <service
             android:name=".gps.MockService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

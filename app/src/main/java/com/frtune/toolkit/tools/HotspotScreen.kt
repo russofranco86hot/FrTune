@@ -1,8 +1,11 @@
 package com.frtune.toolkit.tools
 
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.VpnService
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,6 +37,22 @@ fun HotspotScreen() {
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) job.run("Compartiendo…") { io { ShareInternet.start(c) } }
         else c.toast("Sin permiso de ubicación no se puede crear la zona local")
+    }
+
+    val vpnOn by FrTuneVpn.running.collectAsStateWithLifecycle()
+    var vpnHost by remember { mutableStateOf("192.168.49.1") }
+    var vpnPort by remember { mutableStateOf("8282") }
+    fun startVpn() {
+        FrTuneVpn.proxyHost = vpnHost.trim().ifBlank { "192.168.49.1" }
+        FrTuneVpn.proxyPort = vpnPort.toIntOrNull() ?: 8282
+        ContextCompat.startForegroundService(c, Intent(c, FrTuneVpn::class.java))
+    }
+    val vpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) startVpn() else c.toast("Permiso de VPN denegado")
+    }
+    fun connectClient() {
+        val prep = runCatching { VpnService.prepare(c) }.getOrNull()
+        if (prep != null) vpnLauncher.launch(prep) else startVpn()
     }
 
     fun openTether() {
@@ -89,7 +108,36 @@ fun HotspotScreen() {
                     OutlinedButton({ ShareInternet.stop(c) }, modifier = Modifier.fillMaxWidth()) { Text("Dejar de compartir") }
                 }
                 if (shareInfo.isNotEmpty()) Mono(shareInfo)
-                Text("Cómo configurar el proxy en el otro equipo: Ajustes → Wi‑Fi → esa red → Proxy: Manual → Host 192.168.49.1, Puerto 8282 (o SOCKS5 8181). En iPhone es Ajustes → Wi‑Fi → (i) → Configurar proxy → Manual.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("PASO A PASO (modo proxy, sirve para CUALQUIER dispositivo):", color = Good, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "1) Pulsa «Empezar a compartir». Deja el Wi‑Fi encendido (aunque uses datos móviles: Wi‑Fi Direct lo necesita y puede convivir con tu Wi‑Fi).\n" +
+                        "2) FrTune te muestra arriba la Red (DIRECT‑GO‑FrTune), la Clave y el Proxy.\n" +
+                        "3) En el OTRO dispositivo, entra a Wi‑Fi y conéctate a esa red «DIRECT‑GO‑FrTune» con esa clave.\n" +
+                        "4) Android: mantén pulsada esa red → Modificar/Configurar → Opciones avanzadas → Proxy: Manual → Nombre de host 192.168.49.1, Puerto 8282 → Guardar.\n" +
+                        "   iPhone/iPad: Ajustes → Wi‑Fi → toca la (i) de esa red → Configurar proxy → Manual → Servidor 192.168.49.1, Puerto 8282 → Guardar.\n" +
+                        "5) Abre el navegador del otro dispositivo: ya navega a través de tu teléfono. Si una app no respeta el proxy, usa SOCKS5 192.168.49.1:8181 donde se pueda.\n" +
+                        "6) Para cortar: «Dejar de compartir».",
+                    color = Ash, style = MaterialTheme.typography.bodySmall,
+                )
+                Text("Nota: el Wi‑Fi Direct de FrTune NO da internet por sí mismo; internet llega porque el proxy reenvía el tráfico por tu conexión. Por eso hay que poner el proxy. Si prefieres NO configurar proxy en el otro equipo, usa la sección 4 (requiere FrTune también allí).", color = Ash, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Panel("4 · Recibir en otro equipo CON FrTune (transparente, sin configurar proxy)") {
+                Text("Alternativa a configurar el proxy: instala FrTune también en el dispositivo que RECIBE. Este activa una VPN local que pone el proxy del anfitrión como proxy del sistema (como hace NetShare), y navegas sin tocar ajustes de Wi‑Fi.", color = Ash)
+                Text(
+                    "1) En el teléfono ANFITRIÓN: sección 3 → «Empezar a compartir».\n" +
+                        "2) En ESTE dispositivo (el que recibe): conéctate por Wi‑Fi a «DIRECT‑GO‑FrTune» (con su clave).\n" +
+                        "3) Deja el host en 192.168.49.1 y el puerto 8282 (el HTTP del anfitrión) y pulsa «Conectar (túnel transparente)». Acepta el aviso de VPN de Android.\n" +
+                        "4) Listo: navegadores y apps que respetan el proxy del sistema salen por el anfitrión, sin configurar nada.",
+                    color = Ash, style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field(vpnHost, { vpnHost = it }, "Host anfitrión", modifier = Modifier.weight(2f))
+                    Field(vpnPort, { vpnPort = it.filter(Char::isDigit).take(5) }, "Puerto", modifier = Modifier.weight(1f))
+                }
+                if (!vpnOn) Button({ connectClient() }, modifier = Modifier.fillMaxWidth()) { Text("Conectar (túnel transparente)") }
+                else OutlinedButton({ FrTuneVpn.stop(c) }, modifier = Modifier.fillMaxWidth()) { Text("Desconectar túnel") }
+                Text("Límite honesto: no lleva una pila TCP/IP propia (tun2socks), así que cubre el tráfico que respeta el proxy del sistema (navegadores y la mayoría de apps). Para lo que lo ignore, usa el modo proxy manual de la sección 3. No verificado en dispositivo desde esta sesión.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
             if (out.isNotEmpty()) Panel("Resultado") { Mono(out) }
