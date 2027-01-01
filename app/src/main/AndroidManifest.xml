@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Zona Wi‑Fi local (LocalOnlyHotspot) para compartir internet por proxy, sin root. -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
     <!-- NO se declara ACCESS_LOCAL_NETWORK a propósito: Shizuku tampoco lo pide. La conexión a adbd se
          hace por loopback (127.0.0.1), exento de la Protección de Red Local. Pedir ese permiso metía a
          la app bajo la política de red local, que en algunos equipos rechaza incluso el loopback a adbd. -->

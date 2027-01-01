@@ -1,10 +1,13 @@
 package com.frtune.toolkit.tools
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,6 +28,13 @@ fun HotspotScreen() {
     val priv = lvl != PrivLevel.NONE
     var ttl by remember { mutableStateOf("64") }
     var out by remember { mutableStateOf("") }
+    val sharing by ShareInternet.running.collectAsStateWithLifecycle()
+    val shareInfo by ShareInternet.info.collectAsStateWithLifecycle()
+    val shareClients by ShareInternet.clients.collectAsStateWithLifecycle()
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) job.run("Compartiendo…") { io { ShareInternet.start(c) } }
+        else c.toast("Sin permiso de ubicación no se puede crear la zona local")
+    }
 
     fun openTether() {
         // Intent directo a los ajustes de «Zona Wi‑Fi y módem»; si no, ajustes inalámbricos.
@@ -62,6 +72,24 @@ fun HotspotScreen() {
                     onClick = { run("Desactivando…", INVISIBLE_OFF) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Desactivar modo invisible") }
+            }
+
+            Panel("3 · Compartir SIN root (automático, estilo NetShare)") {
+                Text("Crea una zona Wi‑Fi LOCAL (sin root) y un proxy dentro de FrTune. Los dispositivos que se unan salen a internet A TRAVÉS del teléfono, que reenvía su tráfico como propio (mismo TTL/IP) → invisible, sin root. No es transparente: en cada dispositivo hay que poner el proxy en los ajustes de esa Wi‑Fi.", color = Ash)
+                if (!sharing) Button(
+                    onClick = {
+                        val granted = c.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
+                        if (granted || priv) job.run("Compartiendo…") { io { ShareInternet.start(c) } }
+                        else locLauncher.launch("android.permission.ACCESS_FINE_LOCATION")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Empezar a compartir (sin root)") }
+                else {
+                    Text("Dispositivos conectados al proxy: $shareClients", color = Good, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton({ ShareInternet.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Dejar de compartir") }
+                }
+                if (shareInfo.isNotEmpty()) Mono(shareInfo)
+                Text("Nota: en Samsung con datos móviles funciona directo. Si compartes la Wi‑Fi de un hotel/crucero, el equipo debe permitir Wi‑Fi cliente + zona a la vez; si al crear la zona se corta tu Wi‑Fi, usa datos móviles.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
             if (out.isNotEmpty()) Panel("Resultado") { Mono(out) }
