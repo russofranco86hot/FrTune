@@ -74,8 +74,8 @@ fun HotspotScreen() {
                 ) { Text("Desactivar modo invisible") }
             }
 
-            Panel("3 · Compartir SIN root (automático, estilo NetShare)") {
-                Text("Crea una zona Wi‑Fi LOCAL (sin root) y un proxy dentro de FrTune. Los dispositivos que se unan salen a internet A TRAVÉS del teléfono, que reenvía su tráfico como propio (mismo TTL/IP) → invisible, sin root. No es transparente: en cada dispositivo hay que poner el proxy en los ajustes de esa Wi‑Fi.", color = Ash)
+            Panel("3 · Compartir SIN root (automático, como NetShare)") {
+                Text("Crea un grupo Wi‑Fi DIRECT (como NetShare) y un proxy HTTP + SOCKS5 dentro de FrTune. Los dispositivos que se unan salen a internet A TRAVÉS del teléfono, que reenvía su tráfico como propio (mismo TTL/IP) → invisible, sin root. Wi‑Fi Direct CONVIVE con tu Wi‑Fi, así que sirve para compartir la Wi‑Fi de un hotel/crucero o tus datos móviles. En cada dispositivo hay que poner el proxy en los ajustes de esa Wi‑Fi.", color = Ash)
                 if (!sharing) Button(
                     onClick = {
                         val granted = c.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
@@ -85,11 +85,11 @@ fun HotspotScreen() {
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Empezar a compartir (sin root)") }
                 else {
-                    Text("Dispositivos conectados al proxy: $shareClients", color = Good, style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton({ ShareInternet.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Dejar de compartir") }
+                    Text("Conexiones activas por el proxy: $shareClients", color = Good, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton({ ShareInternet.stop(c) }, modifier = Modifier.fillMaxWidth()) { Text("Dejar de compartir") }
                 }
                 if (shareInfo.isNotEmpty()) Mono(shareInfo)
-                Text("Nota: en Samsung con datos móviles funciona directo. Si compartes la Wi‑Fi de un hotel/crucero, el equipo debe permitir Wi‑Fi cliente + zona a la vez; si al crear la zona se corta tu Wi‑Fi, usa datos móviles.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("Cómo configurar el proxy en el otro equipo: Ajustes → Wi‑Fi → esa red → Proxy: Manual → Host 192.168.49.1, Puerto 8282 (o SOCKS5 8181). En iPhone es Ajustes → Wi‑Fi → (i) → Configurar proxy → Manual.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
             if (out.isNotEmpty()) Panel("Resultado") { Mono(out) }
