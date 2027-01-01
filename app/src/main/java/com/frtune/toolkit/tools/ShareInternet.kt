@@ -488,12 +488,17 @@ class Socks5Server(private val port: Int, private val upstream: () -> Network?) 
                 else -> { fail(out, 0x08); return }
             } ?: run { fail(out, 0x08); return }
             val hi = ins.read(); val lo = ins.read(); val p = (hi shl 8) or lo
-            if (cmd != 0x01) { fail(out, 0x07); return }    // solo CONNECT
             if (!ShareStats.onOpen(ip, host)) { fail(out, 0x02); return }  // límite: no permitido
             opened = true
-            val up = originSocket(upstream(), host, p) ?: run { fail(out, 0x05); return }
-            out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0)); out.flush() // OK, BND 0.0.0.0:0
-            pipeCounted(client, up, ip)
+            when (cmd) {
+                0x01 -> {   // CONNECT (TCP)
+                    val up = originSocket(upstream(), host, p) ?: run { fail(out, 0x05); return }
+                    out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0)); out.flush() // OK, BND 0.0.0.0:0
+                    pipeCounted(client, up, ip)
+                }
+                0x03 -> udpAssociate(out, ins, ip)   // UDP ASSOCIATE (DNS, QUIC, llamadas…)
+                else -> { fail(out, 0x07); return }
+            }
         } catch (_: Throwable) {
         } finally {
             runCatching { client.close() }
@@ -504,5 +509,67 @@ class Socks5Server(private val port: Int, private val upstream: () -> Network?) 
 
     private fun fail(out: OutputStream, code: Int) = runCatching {
         out.write(byteArrayOf(0x05, code.toByte(), 0x00, 0x01, 0, 0, 0, 0, 0, 0)); out.flush()
+    }
+
+    /**
+     * SOCKS5 UDP ASSOCIATE: abre un relay UDP en la interfaz del grupo, reenvía los datagramas del
+     * cliente (con cabecera SOCKS5) al destino por la red con internet (re‑origen) y devuelve las
+     * respuestas. Necesario para DNS/QUIC/llamadas con tun2socks (udp: 'udp'). Vive mientras el
+     * control TCP siga abierto.
+     */
+    private fun udpAssociate(out: OutputStream, ins: InputStream, ip: String) {
+        val net = upstream()
+        val relay = java.net.DatagramSocket(0)        // recibe datagramas del cliente (tun2socks)
+        val upSock = java.net.DatagramSocket()        // envía al destino, re‑originado por la red
+        runCatching { net?.bindSocket(upSock) }
+        val clientAddr = java.util.concurrent.atomic.AtomicReference<InetSocketAddress?>(null)
+        // Respuesta: BND = IP del anfitrión en el grupo + puerto del relay
+        val bnd = runCatching { InetAddress.getByName(ShareInternet.goAddress).address }.getOrDefault(byteArrayOf(0, 0, 0, 0))
+        val rp = relay.localPort
+        out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01) + bnd + byteArrayOf((rp ushr 8).toByte(), rp.toByte())); out.flush()
+
+        val tUp = Thread {
+            val buf = ByteArray(65535)
+            while (!Thread.interrupted()) {
+                val pkt = java.net.DatagramPacket(buf, buf.size)
+                try { relay.receive(pkt) } catch (_: Throwable) { break }
+                clientAddr.set(InetSocketAddress(pkt.address, pkt.port))
+                val d = pkt.data; val len = pkt.length
+                if (len < 10 || d[2].toInt() != 0) continue      // sin fragmentación
+                var i = 3; val atyp = d[i++].toInt() and 0xff
+                val dhost = try {
+                    when (atyp) {
+                        1 -> InetAddress.getByAddress(d.copyOfRange(i, i + 4)).also { i += 4 }
+                        3 -> { val l = d[i++].toInt() and 0xff; InetAddress.getByName(String(d, i, l)).also { i += l } }
+                        4 -> InetAddress.getByAddress(d.copyOfRange(i, i + 16)).also { i += 16 }
+                        else -> continue
+                    }
+                } catch (_: Throwable) { continue }
+                val dport = ((d[i].toInt() and 0xff) shl 8) or (d[i + 1].toInt() and 0xff); i += 2
+                val payLen = len - i
+                if (payLen <= 0) continue
+                ShareStats.addUp(ip, payLen)
+                runCatching { upSock.send(java.net.DatagramPacket(d, i, payLen, dhost, dport)) }
+            }
+        }.apply { isDaemon = true }
+        val tDown = Thread {
+            val buf = ByteArray(65535)
+            while (!Thread.interrupted()) {
+                val pkt = java.net.DatagramPacket(buf, buf.size)
+                try { upSock.receive(pkt) } catch (_: Throwable) { break }
+                val ca = clientAddr.get() ?: continue
+                val addr = pkt.address.address
+                val atyp = if (addr.size == 4) 0x01 else 0x04
+                val header = byteArrayOf(0, 0, 0, atyp.toByte()) + addr +
+                    byteArrayOf((pkt.port ushr 8).toByte(), pkt.port.toByte())
+                val body = header + pkt.data.copyOfRange(0, pkt.length)
+                ShareStats.addDown(ip, pkt.length)
+                runCatching { relay.send(java.net.DatagramPacket(body, body.size, ca.address, ca.port)) }
+            }
+        }.apply { isDaemon = true }
+        tUp.start(); tDown.start()
+        try { val b = ByteArray(256); while (ins.read(b) >= 0) {} } catch (_: Throwable) {}  // espera cierre del control
+        tUp.interrupt(); tDown.interrupt()
+        runCatching { relay.close() }; runCatching { upSock.close() }
     }
 }

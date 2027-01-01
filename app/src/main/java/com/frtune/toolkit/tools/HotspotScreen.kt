@@ -45,10 +45,10 @@ fun HotspotScreen() {
 
     val vpnOn by FrTuneVpn.running.collectAsStateWithLifecycle()
     var vpnHost by remember { mutableStateOf("192.168.49.1") }
-    var vpnPort by remember { mutableStateOf("8282") }
+    var vpnPort by remember { mutableStateOf("8181") }
     fun startVpn() {
         FrTuneVpn.proxyHost = vpnHost.trim().ifBlank { "192.168.49.1" }
-        FrTuneVpn.proxyPort = vpnPort.toIntOrNull() ?: 8282
+        FrTuneVpn.proxyPort = vpnPort.toIntOrNull() ?: 8181
         ContextCompat.startForegroundService(c, Intent(c, FrTuneVpn::class.java))
     }
     val vpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -148,22 +148,22 @@ fun HotspotScreen() {
                 Text("Nota: el Wi‑Fi Direct de FrTune NO da internet por sí mismo; internet llega porque el proxy reenvía el tráfico por tu conexión. Por eso hay que poner el proxy. Si prefieres NO configurar proxy en el otro equipo, usa la sección 4 (requiere FrTune también allí).", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
-            Panel("4 · Recibir en otro equipo CON FrTune (transparente, sin configurar proxy)") {
-                Text("Alternativa a configurar el proxy: instala FrTune también en el dispositivo que RECIBE. Este activa una VPN local que pone el proxy del anfitrión como proxy del sistema (como hace NetShare), y navegas sin tocar ajustes de Wi‑Fi.", color = Ash)
+            Panel("4 · Recibir en otro equipo CON FrTune (transparente, TODAS las apps)") {
+                Text("Instala FrTune también en el dispositivo que RECIBE. Activa una VPN local con tun2socks (librería nativa hev‑socks5‑tunnel) que captura TODO el tráfico —TCP y UDP— y lo reenvía al SOCKS5 del anfitrión. Así funcionan TODAS las apps (WhatsApp, llamadas, etc.), sin configurar proxy y sin root.", color = Ash)
                 Text(
                     "1) En el teléfono ANFITRIÓN: sección 3 → «Empezar a compartir».\n" +
                         "2) En ESTE dispositivo (el que recibe): conéctate por Wi‑Fi a «DIRECT‑GO‑FrTune» (con su clave).\n" +
-                        "3) Deja el host en 192.168.49.1 y el puerto 8282 (el HTTP del anfitrión) y pulsa «Conectar (túnel transparente)». Acepta el aviso de VPN de Android.\n" +
-                        "4) Listo: navegadores y apps que respetan el proxy del sistema salen por el anfitrión, sin configurar nada.",
+                        "3) Deja el host en 192.168.49.1 y el puerto 8181 (el SOCKS5 del anfitrión) y pulsa «Conectar (túnel transparente)». Acepta el aviso de VPN de Android.\n" +
+                        "4) Listo: TODO el tráfico del dispositivo sale por el anfitrión, sin tocar ajustes.",
                     color = Ash, style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field(vpnHost, { vpnHost = it }, "Host anfitrión", modifier = Modifier.weight(2f))
-                    Field(vpnPort, { vpnPort = it.filter(Char::isDigit).take(5) }, "Puerto", modifier = Modifier.weight(1f))
+                    Field(vpnPort, { vpnPort = it.filter(Char::isDigit).take(5) }, "Puerto SOCKS", modifier = Modifier.weight(1f))
                 }
                 if (!vpnOn) Button({ connectClient() }, modifier = Modifier.fillMaxWidth()) { Text("Conectar (túnel transparente)") }
                 else OutlinedButton({ FrTuneVpn.stop(c) }, modifier = Modifier.fillMaxWidth()) { Text("Desconectar túnel") }
-                Text("Límite honesto: no lleva una pila TCP/IP propia (tun2socks), así que cubre el tráfico que respeta el proxy del sistema (navegadores y la mayoría de apps). Para lo que lo ignore, usa el modo proxy manual de la sección 3. No verificado en dispositivo desde esta sesión.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("Cubre TCP y UDP (DNS incluido) vía el SOCKS5 del anfitrión. No verificado en dispositivo desde esta sesión.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
             if (out.isNotEmpty()) Panel("Resultado") { Mono(out) }

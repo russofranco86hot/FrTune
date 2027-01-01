@@ -7,31 +7,27 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.IpPrefix
-import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.frtune.toolkit.MainActivity
+import hev.htproxy.TProxyService
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.io.FileInputStream
-import java.net.InetAddress
+import java.io.File
 
 /**
- * Modo CLIENTE transparente (para cuando el OTRO dispositivo también tiene FrTune), replicando la vía
- * que usa NetShare en Android 10+: una VpnService que publica el proxy del host como proxy del sistema
- * con setHttpProxy(), enruta todo por el túnel pero EXCLUYE la subred del host (192.168.49.0/24) para
- * que la conexión al proxy salga directa por el enlace Wi‑Fi Direct. Así, navegadores y apps que
- * respetan el proxy del sistema salen de forma transparente a través del teléfono anfitrión (que
- * re‑origina el tráfico: mismo TTL/IP), sin configurar nada a mano y sin root.
+ * Modo CLIENTE transparente (el OTRO dispositivo también tiene FrTune). Captura TODO el tráfico con
+ * una VpnService y lo reenvía al SOCKS5 del anfitrión mediante tun2socks NATIVO (hev-socks5-tunnel,
+ * licencia MIT, compilado con el NDK; JNI en hev.htproxy.TProxyService). Así funcionan TODAS las apps
+ * (WhatsApp incluido), TCP y UDP, sin root y sin configurar proxy en el equipo que recibe. El tráfico
+ * se re‑origina en el anfitrión (mismo TTL/IP) → invisible.
  *
- * Límite honesto: no lleva una pila TCP/IP en espacio de usuario (tun2socks), así que cubre el tráfico
- * que respeta el proxy del sistema (navegadores y la mayoría de apps). Para apps que lo ignoran, el
- * modo proxy manual sigue disponible.
+ * La conexión al anfitrión (192.168.49.1) la hace esta misma app; como nos excluimos del túnel con
+ * addDisallowedApplication, esa conexión sale directa por Wi‑Fi Direct y no entra en bucle.
  */
 class FrTuneVpn : VpnService() {
     private var iface: ParcelFileDescriptor? = null
-    private var drainer: Thread? = null
+    private var starter: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { teardown(); stopSelf(); return START_NOT_STICKY }
@@ -44,34 +40,42 @@ class FrTuneVpn : VpnService() {
         if (iface != null) return
         val b = Builder()
             .setSession("FrTune")
-            .setMtu(1500)
+            .setMtu(8500)
             .addAddress("10.25.0.2", 32)
+            .addAddress("fdfe:dcba:9876::2", 64)
             .addDnsServer("8.8.8.8")
-            .addDnsServer("1.1.1.1")
+            .addDnsServer("2001:4860:4860::8888")
             .addRoute("0.0.0.0", 0)
-        runCatching { b.addDisallowedApplication(packageName) }   // FrTune no se enruta a sí misma
-        if (Build.VERSION.SDK_INT >= 33) {
-            // La conexión al proxy (192.168.49.1) sale directa por Wi‑Fi Direct, no por el túnel.
-            runCatching { b.excludeRoute(IpPrefix(InetAddress.getByName("192.168.49.0"), 24)) }
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            runCatching { b.setHttpProxy(ProxyInfo.buildDirectProxy(proxyHost, proxyPort)) }
-        }
-        iface = runCatching { b.establish() }.getOrNull()
-        if (iface == null) { running.value = false; stopSelf(); return }
+            .addRoute("::", 0)
+        runCatching { b.addDisallowedApplication(packageName) }   // nuestra conexión al SOCKS no entra al túnel
+        val pfd = runCatching { b.establish() }.getOrNull()
+        if (pfd == null) { running.value = false; stopSelf(); return }
+        iface = pfd
+
+        val cfg = """
+            tunnel:
+              mtu: 8500
+            socks5:
+              address: '$proxyHost'
+              port: $proxyPort
+              udp: 'udp'
+            misc:
+              task-stack-size: 20480
+              log-level: none
+        """.trimIndent()
+        val cfgFile = File(filesDir, "hev-tunnel.yaml")
+        runCatching { cfgFile.writeText(cfg) }
+
         running.value = true
-        // Vaciar el TUN para que su búfer no se atasque (el tráfico útil va por el proxy del sistema).
-        val fd = iface!!.fileDescriptor
-        drainer = Thread {
-            val input = FileInputStream(fd)
-            val buf = ByteArray(32767)
-            try { while (!Thread.interrupted()) { if (input.read(buf) < 0) break } } catch (_: Throwable) {}
+        starter = Thread {
+            runCatching { TProxyService.TProxyStartService(cfgFile.absolutePath, pfd.fd) }
         }.apply { isDaemon = true; start() }
     }
 
     private fun teardown() {
         running.value = false
-        drainer?.interrupt(); drainer = null
+        runCatching { TProxyService.TProxyStopService() }
+        starter?.interrupt(); starter = null
         runCatching { iface?.close() }; iface = null
     }
 
@@ -89,7 +93,7 @@ class FrTuneVpn : VpnService() {
         )
         val n: Notification = Notification.Builder(this, CHANNEL)
             .setContentTitle("FrTune — recibiendo internet")
-            .setContentText("Túnel al anfitrión $proxyHost:$proxyPort")
+            .setContentText("Túnel tun2socks → $proxyHost:$proxyPort")
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .setContentIntent(pi)
@@ -107,7 +111,7 @@ class FrTuneVpn : VpnService() {
         private const val CHANNEL = "frtune_vpn"
         private const val NID = 42
         @Volatile var proxyHost = "192.168.49.1"
-        @Volatile var proxyPort = 8282
+        @Volatile var proxyPort = 8181   // SOCKS5 del anfitrión
 
         fun stop(ctx: Context) {
             runCatching { ctx.startService(Intent(ctx, FrTuneVpn::class.java).setAction(ACTION_STOP)) }
