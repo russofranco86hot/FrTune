@@ -46,68 +46,68 @@ fun HotspotScreen() {
             }
 
             Panel("2 · Modo invisible (que no se note que compartes)") {
-                Text("Normaliza el TTL/HL de TODO el tráfico reenviado para que el operador o la red gestionada vea los paquetes de tus dispositivos como si salieran de este mismo teléfono (no detecta el tethering por TTL). Requiere ROOT: usa iptables/ip6tables y desactiva el offload por hardware.", color = Ash)
-                Text("Privilegio actual: ${lvl.label}${if (lvl == PrivLevel.ROOT) " ✓" else " (se necesita ROOT para el modo invisible)"}", color = if (lvl == PrivLevel.ROOT) Good else Amber, style = MaterialTheme.typography.bodySmall)
+                Text("FrTune usa el MAYOR privilegio que tengas y te dice, paso a paso, qué aplicó:", color = Ash)
+                Text("• Ajustes (quitar offload y la comprobación del operador): bastan Shizuku/ADB.\n• TTL/HL (lo que de verdad oculta el tethering): necesita ROOT real; el shell de Shizuku no puede con iptables.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                val ok = lvl == PrivLevel.ROOT
+                Text("Privilegio actual: ${lvl.label}${if (ok) " ✓ (todo disponible)" else if (priv) " (ajustes sí; TTL necesita root)" else " (sin privilegio: solo abrir ajustes)"}",
+                    color = if (ok) Good else Amber, style = MaterialTheme.typography.bodySmall)
                 Field(ttl, { ttl = it.filter(Char::isDigit).take(3) }, "TTL/HL a fijar (64 móvil, 65 suele ir)")
                 Button(
                     enabled = priv && ttl.toIntOrNull() != null,
-                    onClick = {
-                        val s = ttl.toIntOrNull() ?: 64
-                        run("Activando modo invisible…", invisibleOn(s))
-                    },
+                    onClick = { run("Activando (automático)…", autoInvisible(ttl.toIntOrNull() ?: 64)) },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Activar modo invisible") }
+                ) { Text("Activar automático (usa el mayor privilegio)") }
                 OutlinedButton(
                     enabled = priv,
                     onClick = { run("Desactivando…", INVISIBLE_OFF) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Desactivar modo invisible") }
-                OutlinedButton(
-                    enabled = priv,
-                    onClick = { run("Quitando control del operador…", CARRIER_CHECK_OFF) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Quitar la comprobación de tethering del operador") }
             }
 
             if (out.isNotEmpty()) Panel("Resultado") { Mono(out) }
 
-            Panel("Cómo funciona y límites") {
-                Text("• Sin root: FrTune solo puede ABRIR los ajustes del sistema; tú enciendes la zona Wi‑Fi. Android no deja a una app normal crear el hotspot ni tocar el TTL.", color = Ash, style = MaterialTheme.typography.bodySmall)
-                Text("• Con root: el modo invisible fija el TTL/HL y desactiva el offload (si no, las reglas no se aplican). Algunos kernels no traen los módulos xt_TTL/xt_HL: si ves un error de iptables, tu kernel no lo soporta.", color = Ash, style = MaterialTheme.typography.bodySmall)
+            Panel("Cómo funciona y límites (honesto)") {
+                Text("• Shizuku/ADB (UID shell): puede con los AJUSTES (quitar offload y la comprobación del operador) y, según el equipo, encender la zona Wi‑Fi. NO puede con iptables.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("• TTL/HL (lo que de verdad oculta el tethering): necesita ROOT real (CAP_NET_ADMIN). Además, algunos kernels no traen xt_TTL/xt_HL: si iptables da error, tu kernel no lo soporta.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("• Sin root, la forma de ser invisible DE VERDAD es un PROXY en FrTune: los dispositivos salen a través del teléfono y el tráfico se reenvía como propio (mismo TTL/IP) → indetectable. No es transparente (hay que apuntar el proxy en cada dispositivo) y es para TCP/HTTP. ¿Lo quieres? Lo añado como paso siguiente.", color = Ash, style = MaterialTheme.typography.bodySmall)
                 Text("• Compartir tu propia conexión entre TUS dispositivos es tu derecho; respeta las condiciones de la red a la que te conectas.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
-/** Fija TTL (IPv4) y Hop Limit (IPv6) de todo lo reenviado y desactiva el offload para que aplique. */
-private fun invisibleOn(ttl: Int): String = """
+/**
+ * Aplica TODO lo posible con el privilegio disponible y reporta cada paso:
+ *  - Ajustes (offload/comprobación del operador): bastan Shizuku/ADB (UID shell).
+ *  - TTL/HL con iptables: solo ROOT de verdad (CAP_NET_ADMIN); si no, marca el paso como fallido.
+ */
+private fun autoInvisible(ttl: Int): String = """
     S=$ttl
-    settings put global tether_offload_disabled 1 2>/dev/null
+    echo "UID: ${'$'}(id -u 2>/dev/null) (0=root, 2000=shell/Shizuku)"
+    echo "— Ajustes (Shizuku/ADB bastan) —"
+    (settings put global tether_offload_disabled 1 2>&1 && echo "offload off: OK") || echo "offload off: FALLO"
+    (settings put global tether_dun_required 0 2>&1 && echo "comprobacion operador off: OK") || echo "comprobacion operador off: FALLO"
+    echo "— TTL/HL (necesita ROOT real) —"
     for IPT in iptables ip6tables; do
       ${'$'}IPT -t mangle -N FRTUNE_HS 2>/dev/null
       ${'$'}IPT -t mangle -F FRTUNE_HS 2>/dev/null
       ${'$'}IPT -t mangle -D POSTROUTING -j FRTUNE_HS 2>/dev/null
       ${'$'}IPT -t mangle -A POSTROUTING -j FRTUNE_HS 2>/dev/null
     done
-    iptables -t mangle -A FRTUNE_HS -j TTL --set-ttl ${'$'}S 2>&1
-    ip6tables -t mangle -A FRTUNE_HS -j HL --hl-set ${'$'}S 2>&1
-    echo "TTL/HL fijados a ${'$'}S; offload desactivado."
+    R4=${'$'}(iptables -t mangle -A FRTUNE_HS -j TTL --set-ttl ${'$'}S 2>&1) && echo "TTL IPv4 a ${'$'}S: OK" || echo "TTL IPv4: FALLO (${'$'}R4)"
+    R6=${'$'}(ip6tables -t mangle -A FRTUNE_HS -j HL --hl-set ${'$'}S 2>&1) && echo "HL IPv6 a ${'$'}S: OK" || echo "HL IPv6: FALLO (${'$'}R6)"
+    echo "— Estado —"
     iptables -t mangle -S FRTUNE_HS 2>&1 | head -4
+    echo "Si el TTL dio FALLO por permiso, necesitas ROOT; con Shizuku solo van los ajustes."
 """.trimIndent()
 
 private val INVISIBLE_OFF = """
     settings put global tether_offload_disabled 0 2>/dev/null
+    settings put global tether_dun_required 1 2>/dev/null
     for IPT in iptables ip6tables; do
       ${'$'}IPT -t mangle -D POSTROUTING -j FRTUNE_HS 2>/dev/null
       ${'$'}IPT -t mangle -F FRTUNE_HS 2>/dev/null
       ${'$'}IPT -t mangle -X FRTUNE_HS 2>/dev/null
     done
-    echo "Modo invisible desactivado."
-""".trimIndent()
-
-private val CARRIER_CHECK_OFF = """
-    settings put global tether_dun_required 0 2>/dev/null
-    settings put global tether_provisioning_app "" 2>/dev/null
-    echo "Listo. Apaga y enciende la zona Wi‑Fi para que surta efecto."
+    echo "Modo invisible desactivado (ajustes y reglas revertidos)."
 """.trimIndent()
