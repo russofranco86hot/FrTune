@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) = try { super.startActivityForResult(intent, requestCode, options) } catch (e: android.content.ActivityNotFoundException) { toast("Este teléfono no tiene un selector para esta acción") }
 
-    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest", "frida", "pair", "adbwifi", "localsh", "proot", "info") }
+    private companion object { val ROUTES = setOf("capture", "gps", "usage/0", "usage/1", "nfc", "pdf", "qr", "monitor", "device", "process", "net", "terminal", "log", "tweaks", "apps", "files", "priv", "adb", "web", "apkx", "pentest", "frida", "pair", "adbwifi", "localsh", "proot", "hotspot", "info") }
 }
 
 @Composable
@@ -108,6 +108,7 @@ fun Root(target: String? = null, onHandled: () -> Unit = {}) {
             composable("adbwifi") { AdbWirelessScreen() }
             composable("localsh") { LocalTerminalScreen() }
             composable("proot") { ProotScreen() }
+            composable("hotspot") { HotspotScreen() }
             composable("monitor") { MonitorScreen() }
             composable("device") { DeviceScreen() }
             composable("process") { ProcessScreen() }
@@ -138,6 +139,7 @@ private val MAIN = listOf(
     Entry("Inspector de APK", "Permisos, firma, contenido y clases (smali)", Icons.Default.Science, "apkx"),
     Entry("Pentest · Kali & Frida", "Kali rootless, Frida/Objection y unpinning", Icons.Default.Security, "pentest"),
     Entry("Parchear con Frida", "Inyecta frida-gadget en un APK y lo refirma", Icons.Default.Build, "frida"),
+    Entry("Compartir internet", "Zona Wi‑Fi con modo invisible (TTL) para no delatar el tethering", Icons.Default.WifiTethering, "hotspot"),
 )
 private val SYSTEM = listOf(
     Entry("Monitor", "", Icons.Default.Speed, "monitor"), Entry("Aplicaciones", "", Icons.Default.Apps, "apps"), Entry("Archivos", "", Icons.Default.Folder, "files"),

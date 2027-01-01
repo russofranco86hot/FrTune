@@ -61,6 +61,13 @@ private val TOOLS: List<ToolInfo> = listOf(
             "• Analizar tráfico cifrado: leer los datos justo antes de que la app los encripte para enviarlos, o justo después de desencriptarlos al recibirlos."
     ),
     ToolInfo(
+        "Compartir internet (Hotspot)",
+        "Comparte la conexión de este teléfono con otros dispositivos y, opcionalmente, oculta que lo estás haciendo.\n" +
+            "• Crear la red: abre la «Zona Wi‑Fi y módem» del sistema. Puedes compartir los datos móviles o —en Samsung— activar «Compartir Wi‑Fi» para repartir la MISMA red Wi‑Fi a la que estás conectado (útil en redes gestionadas de hoteles o cruceros, donde cada dispositivo pagaría aparte). Todos los que se unan quedan en tu misma red.\n" +
+            "• Modo invisible (requiere root): normaliza el TTL/Hop‑Limit de todo el tráfico reenviado para que el operador o la red gestionada vea los paquetes de tus dispositivos como si salieran de este mismo teléfono, sin delatar el tethering. Usa iptables/ip6tables y desactiva el offload por hardware (si no, las reglas no se aplican).\n" +
+            "Límites: sin root, una app normal no puede crear el hotspot ni tocar el TTL (solo abrir los ajustes). Algunos kernels no incluyen los módulos xt_TTL/xt_HL. Comparte tu propia conexión entre tus dispositivos respetando las condiciones de la red a la que te conectas."
+    ),
+    ToolInfo(
         "Inspector de APK",
         "Abre cualquier APK (instalado o un archivo) y lo examina por dentro sin instalarlo:\n" +
             "• Permisos que declara y por qué pueden ser sensibles.\n" +
