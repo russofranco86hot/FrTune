@@ -113,16 +113,19 @@ object ShareInternet {
      * con SSID+clave, recién ahí cae a la zona local.
      */
     private fun tryCreateGroup(app: Context, mgr: WifiP2pManager, ch: WifiP2pManager.Channel, cfg: WifiP2pConfig?, attempt: Int) {
-        if (attempt >= 6) {
-            info.value = "Wi‑Fi Direct no formó el grupo (¿permiso de «dispositivos Wi‑Fi cercanos»?). Uso zona local: en ese modo Android NO permite elegir nombre ni clave."
+        if (attempt >= 8) {
+            info.value = "Wi‑Fi Direct no formó el grupo en este equipo. Uso zona local: en ese modo Android NO permite elegir nombre ni clave y la IP puede variar."
             startLocalOnly(app); return
         }
+        // Intentos 0‑1: con tu nombre/clave. Si no forma (Samsung suele rechazar config propia),
+        // intentos 2+: SIN config (Wi‑Fi Direct igual, nombre DIRECT‑… del sistema).
+        val useCfg = attempt < 2 && cfg != null
         try {
             val l = object : WifiP2pManager.ActionListener {
                 override fun onSuccess() {}
                 override fun onFailure(reason: Int) {}
             }
-            if (cfg != null) mgr.createGroup(ch, cfg, l) else mgr.createGroup(ch, l)
+            if (useCfg) mgr.createGroup(ch, cfg!!, l) else mgr.createGroup(ch, l)
         } catch (e: SecurityException) {
             info.value = "Falta el permiso «dispositivos Wi‑Fi cercanos» (o ubicación) para Wi‑Fi Direct. Concédelo (o activa Shizuku/ADB) y reintenta. [${e.message}]"
             return
@@ -130,9 +133,12 @@ object ShareInternet {
         Handler(Looper.getMainLooper()).postDelayed({
             val ok = runCatching {
                 mgr.requestGroupInfo(ch) { g ->
-                    val ssid = g?.networkName; val pass = g?.passphrase
-                    if (g != null && g.isGroupOwner && !ssid.isNullOrBlank() && !pass.isNullOrBlank()) {
+                    if (g != null && g.isGroupOwner) {
+                        // Grupo formado: aceptar aunque el sistema oculte la clave.
                         groupCreated = true
+                        val ssid = g.networkName?.takeIf { it.isNotBlank() } ?: fullSsid()
+                        val pass = g.passphrase?.takeIf { it.isNotBlank() }
+                            ?: if (useCfg) desiredPass else "(mira la clave en Ajustes → Wi‑Fi Direct)"
                         startProxies(app, ssid, pass, "Wi‑Fi Direct")
                     } else {
                         tryCreateGroup(app, mgr, ch, cfg, attempt + 1)
