@@ -87,7 +87,12 @@ class MainActivity : Activity() {
         status.postDelayed({ refresh() }, 800)
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    override fun onResume() {
+        super.onResume()
+        // Auto-conectar si ya se autorizó la VPN antes (como NetShare: abrir y andar).
+        if (!LinkVpn.running && runCatching { VpnService.prepare(this) }.getOrNull() == null) startTunnel()
+        refresh()
+    }
 
     private fun refresh() {
         val on = LinkVpn.running

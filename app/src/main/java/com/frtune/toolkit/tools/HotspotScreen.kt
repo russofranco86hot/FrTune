@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -40,9 +41,15 @@ fun HotspotScreen() {
     val shareClients by ShareInternet.clients.collectAsStateWithLifecycle()
     val devices by ShareStats.devices.collectAsStateWithLifecycle()
     var limitMb by remember { mutableStateOf("") }
-    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
-        else c.toast("Sin permiso de ubicación no se puede crear la zona local")
+    // Wi‑Fi Direct (Android 13+) exige NEARBY_WIFI_DEVICES; antes, ACCESS_FINE_LOCATION.
+    val wifiPerms = if (Build.VERSION.SDK_INT >= 33)
+        arrayOf("android.permission.NEARBY_WIFI_DEVICES", "android.permission.ACCESS_FINE_LOCATION")
+    else arrayOf("android.permission.ACCESS_FINE_LOCATION")
+    fun wifiPermsOk() = wifiPerms.all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        val key = if (Build.VERSION.SDK_INT >= 33) "android.permission.NEARBY_WIFI_DEVICES" else "android.permission.ACCESS_FINE_LOCATION"
+        if (res[key] == true) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
+        else c.toast("Sin el permiso de «dispositivos Wi‑Fi cercanos» no se puede crear la red")
     }
 
     val vpnOn by FrTuneVpn.running.collectAsStateWithLifecycle()
@@ -123,9 +130,8 @@ fun HotspotScreen() {
                     Button(
                         enabled = netPass.length in 8..63,
                         onClick = {
-                            val granted = c.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
-                            if (granted || priv) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
-                            else locLauncher.launch("android.permission.ACCESS_FINE_LOCATION")
+                            if (wifiPermsOk() || priv) job.run("Compartiendo…") { io { ShareInternet.start(c, netName, netPass) } }
+                            else locLauncher.launch(wifiPerms)
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Empezar a compartir (sin root)") }

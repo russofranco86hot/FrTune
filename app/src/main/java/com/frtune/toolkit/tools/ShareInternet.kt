@@ -104,47 +104,43 @@ object ShareInternet {
                 .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
                 .build()
         }.getOrNull()
-        val listener = object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { fetchGroupAndStart(app, mgr, ch, 0) }
-            override fun onFailure(reason: Int) {
-                // BUSY(2)/ERROR(0)/UNSUPPORTED(1): intenta zona local como respaldo
-                info.value = "Wi‑Fi Direct no disponible (motivo $reason); probando zona local…"
-                startLocalOnly(app)
-            }
-        }
-        try {
-            // Quita cualquier grupo persistente anterior para que no choque la clave vieja.
-            runCatching { mgr.removeGroup(ch, null) }
-            if (cfg != null) mgr.createGroup(ch, cfg, listener) else mgr.createGroup(ch, listener)
-        } catch (e: SecurityException) {
-            info.value = "Falta permiso de ubicación/Wi‑Fi cercano para Wi‑Fi Direct. Concédelo (o activa Shizuku/ADB y FrTune lo concede solo) y reintenta. [${e.message}]"
-        } catch (e: Throwable) {
-            startLocalOnly(app)
-        }
+        tryCreateGroup(app, mgr, ch, cfg, 0)
     }
 
-    /** Pide la info del grupo y ESPERA a que el sistema entregue SSID+clave reales (hasta ~5 s). */
-    private fun fetchGroupAndStart(app: Context, mgr: WifiP2pManager, ch: WifiP2pManager.Channel, attempt: Int) {
-        val ok = runCatching {
-            mgr.requestGroupInfo(ch) { group ->
-                val ssid = group?.networkName
-                val pass = group?.passphrase
-                val owner = group != null && group.isGroupOwner
-                if (owner && !ssid.isNullOrBlank() && !pass.isNullOrBlank()) {
-                    groupCreated = true
-                    startProxies(app, ssid, pass, "Wi‑Fi Direct")
-                } else if (attempt < 5) {
-                    Handler(Looper.getMainLooper()).postDelayed({ fetchGroupAndStart(app, mgr, ch, attempt + 1) }, 1000)
-                } else if (owner) {
-                    // El sistema no expone la clave; mostramos la elegida (el grupo la usa si la respetó).
-                    groupCreated = true
-                    startProxies(app, ssid ?: fullSsid(), desiredPass, "Wi‑Fi Direct")
-                } else {
-                    info.value = "El grupo Wi‑Fi Direct no quedó como dueño. Detén y reintenta."
-                }
+    /**
+     * Estilo NetShare: crea el grupo y SONDEA la info del grupo; reintenta varias veces (createGroup
+     * puede dar BUSY si ya se está formando, se ignora). Si tras los intentos no hay grupo como dueño
+     * con SSID+clave, recién ahí cae a la zona local.
+     */
+    private fun tryCreateGroup(app: Context, mgr: WifiP2pManager, ch: WifiP2pManager.Channel, cfg: WifiP2pConfig?, attempt: Int) {
+        if (attempt >= 6) {
+            info.value = "Wi‑Fi Direct no formó el grupo (¿permiso de «dispositivos Wi‑Fi cercanos»?). Uso zona local: en ese modo Android NO permite elegir nombre ni clave."
+            startLocalOnly(app); return
+        }
+        try {
+            val l = object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {}
+                override fun onFailure(reason: Int) {}
             }
-        }.isSuccess
-        if (!ok && attempt < 5) Handler(Looper.getMainLooper()).postDelayed({ fetchGroupAndStart(app, mgr, ch, attempt + 1) }, 1000)
+            if (cfg != null) mgr.createGroup(ch, cfg, l) else mgr.createGroup(ch, l)
+        } catch (e: SecurityException) {
+            info.value = "Falta el permiso «dispositivos Wi‑Fi cercanos» (o ubicación) para Wi‑Fi Direct. Concédelo (o activa Shizuku/ADB) y reintenta. [${e.message}]"
+            return
+        } catch (_: Throwable) {}
+        Handler(Looper.getMainLooper()).postDelayed({
+            val ok = runCatching {
+                mgr.requestGroupInfo(ch) { g ->
+                    val ssid = g?.networkName; val pass = g?.passphrase
+                    if (g != null && g.isGroupOwner && !ssid.isNullOrBlank() && !pass.isNullOrBlank()) {
+                        groupCreated = true
+                        startProxies(app, ssid, pass, "Wi‑Fi Direct")
+                    } else {
+                        tryCreateGroup(app, mgr, ch, cfg, attempt + 1)
+                    }
+                }
+            }.isSuccess
+            if (!ok) tryCreateGroup(app, mgr, ch, cfg, attempt + 1)
+        }, 1500)
     }
 
     // ---- Respaldo: LocalOnlyHotspot (puede cortar la Wi‑Fi STA en algunos equipos) ----
