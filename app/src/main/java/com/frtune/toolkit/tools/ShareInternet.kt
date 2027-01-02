@@ -176,6 +176,7 @@ object ShareInternet {
         http = h; socks = s
         ShareStats.reset(); ShareStats.startTicker()
         running.value = true
+        ShareHostService.start(app)   // notificación persistente + mantener vivo
         val host = hostAddress(via)
         info.value = buildString {
             append("✅ Compartiendo por $via (sin root).\n")
@@ -189,6 +190,7 @@ object ShareInternet {
 
     fun stop(ctx: Context) {
         ShareStats.stopTicker()
+        ShareHostService.stopService(ctx)   // quita la notificación/servicio (sin recursión)
         runCatching { http?.stop() }; http = null
         runCatching { socks?.stop() }; socks = null
         if (groupCreated) runCatching { channel?.let { p2p?.removeGroup(it, null) } }

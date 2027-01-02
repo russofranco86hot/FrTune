@@ -141,11 +141,12 @@ fun HotspotScreen() {
                         "3) En el OTRO dispositivo, entra a Wi‑Fi y conéctate a esa red «DIRECT‑GO‑FrTune» con esa clave.\n" +
                         "4) Android: mantén pulsada esa red → Modificar/Configurar → Opciones avanzadas → Proxy: Manual → Nombre de host 192.168.49.1, Puerto 8282 → Guardar.\n" +
                         "   iPhone/iPad: Ajustes → Wi‑Fi → toca la (i) de esa red → Configurar proxy → Manual → Servidor 192.168.49.1, Puerto 8282 → Guardar.\n" +
-                        "5) Abre el navegador del otro dispositivo: ya navega a través de tu teléfono. Si una app no respeta el proxy, usa SOCKS5 192.168.49.1:8181 donde se pueda.\n" +
+                        "5) Abre el navegador del otro dispositivo: ya navega a través de tu teléfono.\n" +
                         "6) Para cortar: «Dejar de compartir».",
                     color = Ash, style = MaterialTheme.typography.bodySmall,
                 )
-                Text("Nota: el Wi‑Fi Direct de FrTune NO da internet por sí mismo; internet llega porque el proxy reenvía el tráfico por tu conexión. Por eso hay que poner el proxy. Si prefieres NO configurar proxy en el otro equipo, usa la sección 4 (requiere FrTune también allí).", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("IMPORTANTE: el proxy de Wi‑Fi de Android es solo HTTP y lo respetan el navegador y algunas apps, pero NO WhatsApp, Telegram, juegos, etc. (abren conexiones propias que ignoran el proxy). Para que funcione TODO —WhatsApp incluido— usa la SECCIÓN 4 (túnel transparente, requiere FrTune también en el otro equipo).", color = Amber, style = MaterialTheme.typography.bodySmall)
+                Text("El Wi‑Fi Direct de FrTune NO da internet por sí mismo; internet llega porque el proxy reenvía el tráfico por tu conexión.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
             Panel("4 · Recibir en otro equipo CON FrTune (transparente, TODAS las apps)") {

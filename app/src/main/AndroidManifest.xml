@@ -118,6 +118,13 @@
         </service>
 
         <service
+            android:name=".tools.ShareHostService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Compartir internet del teléfono con otros dispositivos a petición del usuario" />
+        </service>
+
+        <service
             android:name=".gps.MockService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
