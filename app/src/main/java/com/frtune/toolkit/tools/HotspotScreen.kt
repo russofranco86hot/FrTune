@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -57,6 +59,21 @@ fun HotspotScreen() {
     fun connectClient() {
         val prep = runCatching { VpnService.prepare(c) }.getOrNull()
         if (prep != null) vpnLauncher.launch(prep) else startVpn()
+    }
+    fun shareClientApk() = job.run("Preparando app cliente…") {
+        val uri = io {
+            val dir = File(c.cacheDir, "share").apply { mkdirs() }
+            val out = File(dir, "FrTune-Conectar.apk")
+            c.assets.open("frtune-link.apk").use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+            FileProvider.getUriForFile(c, "${c.packageName}.files", out)
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "FrTune Conectar (app para recibir internet)")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        c.open(Intent.createChooser(send, "Enviar app cliente al otro dispositivo"))
     }
 
     fun openTether() {
@@ -149,8 +166,11 @@ fun HotspotScreen() {
                 Text("El Wi‑Fi Direct de FrTune NO da internet por sí mismo; internet llega porque el proxy reenvía el tráfico por tu conexión.", color = Ash, style = MaterialTheme.typography.bodySmall)
             }
 
-            Panel("4 · Recibir en otro equipo CON FrTune (transparente, TODAS las apps)") {
-                Text("Instala FrTune también en el dispositivo que RECIBE. Activa una VPN local con tun2socks (librería nativa hev‑socks5‑tunnel) que captura TODO el tráfico —TCP y UDP— y lo reenvía al SOCKS5 del anfitrión. Así funcionan TODAS las apps (WhatsApp, llamadas, etc.), sin configurar proxy y sin root.", color = Ash)
+            Panel("4 · Recibir en otro equipo (transparente, TODAS las apps)") {
+                Text("No hace falta instalar FrTune entero en el otro equipo: FrTune genera una app CLIENTE mínima («FrTune Conectar», ~1,3 MB) solo para conectarse a este hotspot con tun2socks. Captura TODO el tráfico (TCP y UDP) y lo manda al SOCKS5 del anfitrión → funcionan TODAS las apps (WhatsApp, llamadas), sin proxy y sin root.", color = Ash)
+                Button({ shareClientApk() }, modifier = Modifier.fillMaxWidth()) { Text("Generar y enviar app cliente al otro equipo") }
+                Text("En el otro equipo: abre el archivo recibido e instálalo (permite «instalar apps de orígenes desconocidos» si lo pide). Luego ábrelo, deja 192.168.49.1:8181 y pulsa Conectar.", color = Ash, style = MaterialTheme.typography.bodySmall)
+                Text("¿Prefieres usar ESTE teléfono como receptor (ya tiene FrTune)? Usa los controles de abajo:", color = Ash, style = MaterialTheme.typography.bodySmall)
                 Text(
                     "1) En el teléfono ANFITRIÓN: sección 3 → «Empezar a compartir».\n" +
                         "2) En ESTE dispositivo (el que recibe): conéctate por Wi‑Fi a «DIRECT‑GO‑FrTune» (con su clave).\n" +
