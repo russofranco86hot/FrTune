@@ -13,9 +13,22 @@ class TagReport(
 
 /** Operaciones sobre la etiqueta presente. Se invocan desde el hilo del lector NFC. */
 object TagOps {
-    private val KEYS = listOf(
-        MifareClassic.KEY_DEFAULT, MifareClassic.KEY_MIFARE_APPLICATION_DIRECTORY, MifareClassic.KEY_NFC_FORUM, ByteArray(6), unhex("B0B1B2B3B4B5"), unhex("4D3A99C351DD"), unhex("1A982C7E459A"), unhex("AABBCCDDEEFF"),
-    )
+    // Diccionario de claves MIFARE Classic conocidas/por defecto (todas públicas, estilo mfoc/Proxmark/MCT).
+    // Sirve para tarjetas que usan claves estándar; una tarjeta bien protegida usa claves aleatorias y
+    // NO se abre con diccionario (eso requiere romper Crypto1 con hardware tipo Proxmark/Chameleon).
+    private val KEYS: List<ByteArray> = listOf(
+        "FFFFFFFFFFFF", "000000000000", "A0A1A2A3A4A5", "A1A2A3A4A5A6", "B0B1B2B3B4B5", "C0C1C2C3C4C5",
+        "D0D1D2D3D4D5", "4D3A99C351DD", "1A982C7E459A", "D3F7D3F7D3F7", "AABBCCDDEEFF", "A0B0C0D0E0F0",
+        "A1B1C1D1E1F1", "714C5C886E97", "587EE5F9350F", "A0478CC39091", "533CB6C723F6", "8FD0A4F256E9",
+        "FC00018778F7", "00000FFE2488", "5C598C9C58B5", "E4D2770A89BE", "A64598A77478", "26940B21FF5D",
+        "010203040506", "123456789ABC", "112233445566", "0123456789AB", "B578F38A5C61", "96A301BCE267",
+        "2A2C13CC242A", "4B0B20107CCB", "F4A9EF2AFC6D", "FBF225DC5D58", "7413B599C4EA", "0297927C0F77",
+    ).map { unhex(it) }
+
+    /** Autentica un sector probando una clave; si falla con excepción, reconecta para re‑sincronizar. */
+    private fun tryAuth(m: MifareClassic, sector: Int, key: ByteArray, keyA: Boolean): Boolean =
+        try { if (keyA) m.authenticateSectorWithKeyA(sector, key) else m.authenticateSectorWithKeyB(sector, key) }
+        catch (_: Throwable) { runCatching { m.close(); m.connect() }; false }
 
     private inline fun <T : TagTechnology, R> T.on(block: (T) -> R): R { connect(); return try { block(this) } finally { runCatching { close() } } }
 
@@ -103,15 +116,33 @@ object TagOps {
         }
     }
 
-    private fun dumpClassic(m: MifareClassic) = buildString {
+    private fun dumpClassic(m: MifareClassic): String {
+        val body = StringBuilder()
+        var opened = 0
         for (s in 0 until m.sectorCount) {
-            val ok = KEYS.firstOrNull { runCatching { m.authenticateSectorWithKeyA(s, it) }.getOrDefault(false) }?.let { "A" }
-                ?: KEYS.firstOrNull { runCatching { m.authenticateSectorWithKeyB(s, it) }.getOrDefault(false) }?.let { "B" }
-            append("Sector $s" + (if (ok == null) ": clave privada\n" else " (clave $ok estándar)\n"))
-            if (ok != null) for (b in m.sectorToBlock(s) until m.sectorToBlock(s) + m.getBlockCountInSector(s))
-                append(runCatching { line(b, m.readBlock(b)) }.getOrDefault("[%02X] sin permiso de lectura\n".format(b)))
+            // Ataque de diccionario: prueba cada clave conocida como A y como B.
+            var foundA: ByteArray? = null; var foundB: ByteArray? = null
+            for (k in KEYS) { if (tryAuth(m, s, k, true)) { foundA = k; break } }
+            for (k in KEYS) { if (tryAuth(m, s, k, false)) { foundB = k; break } }
+            val readKey = foundA ?: foundB
+            if (readKey == null) { body.append("Sector $s: clave no encontrada (diccionario)\n"); continue }
+            opened++
+            val ks = buildString {
+                if (foundA != null) append("A=${hex(foundA)}")
+                if (foundB != null) { if (isNotEmpty()) append("  "); append("B=${hex(foundB)}") }
+            }
+            body.append("Sector $s  ✓ $ks\n")
+            // Reautentica con la clave hallada antes de leer (por si la última prueba fue la otra variante).
+            runCatching { if (foundA != null) m.authenticateSectorWithKeyA(s, foundA) else m.authenticateSectorWithKeyB(s, readKey) }
+            for (b in m.sectorToBlock(s) until m.sectorToBlock(s) + m.getBlockCountInSector(s))
+                body.append(runCatching { line(b, m.readBlock(b)) }.getOrDefault("[%02X] sin permiso de lectura\n".format(b)))
         }
+        val header = "Sectores abiertos con diccionario: $opened/${m.sectorCount}\n" +
+            (if (opened < m.sectorCount) "Los sectores sin clave usan claves propias (no estándar): no se abren sin hardware tipo Proxmark.\n" else "") + "\n"
+        return header + body
     }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02X".format(it) }
 
     private fun line(n: Int, b: ByteArray) = "[%02X] %s  %s\n".format(n, hexLine(b), b.joinToString("") { val c = it.toInt() and 0xFF; if (c in 32..126) c.toChar().toString() else "." })
 
